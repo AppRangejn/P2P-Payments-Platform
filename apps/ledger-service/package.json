@@ -12,7 +12,8 @@
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "typecheck": "tsc --noEmit",
-    "lint:check": "eslint \"{src,test}/**/*.ts\""
+    "lint:check": "eslint \"{src,test}/**/*.ts\"",
+    "test:int": "jest --config test/jest-integration.json --runInBand"
   },
   "dependencies": {
     "@nestjs/common": "^10.3.0",
@@ -62,6 +63,10 @@
     },
     "collectCoverageFrom": [
       "src/**/*.(t|j)s"
+    ],
+    "testPathIgnorePatterns": [
+      "/node_modules/",
+      "/test/integration/"
     ]
   },
   "allowScripts": {

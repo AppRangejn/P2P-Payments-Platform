@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { WalletsService } from '../src/wallets/wallets.service';
@@ -42,8 +43,12 @@ describe('WalletsService', () => {
       id: 'wallet-1',
       balance: '100.00',
     });
-    service
-      .withdraw('wallet-1', 500)
-      .catch((err) => expect(err).toBeDefined());
+    // F3: the original version called withdraw() without awaiting it and
+    // asserted inside .catch(), so it passed even with the balance check
+    // removed. The rejection is now awaited and its type checked.
+    await expect(service.withdraw('wallet-1', 500)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(walletsRepo.save).not.toHaveBeenCalled();
   });
 });

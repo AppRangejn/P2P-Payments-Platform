@@ -1,0 +1,15 @@
+{
+  "name": "p2p-ledger",
+  "private": true,
+  "description": "Root helpers for the P2P Ledger monorepo. Each app under apps/ is an independent npm package with its own lockfile (built separately by Docker).",
+  "scripts": {
+    "install:all": "for a in ledger-service payments-service notifications-service frontend; do (cd apps/$a && npm ci) || exit 1; done",
+    "check": "scripts/check.sh",
+    "format:check": "prettier --check \"apps/*/{src,test,app,lib}/**/*.{ts,tsx}\"",
+    "up": "docker compose up --build",
+    "down": "docker compose down"
+  },
+  "devDependencies": {
+    "prettier": "^3.3.3"
+  }
+}

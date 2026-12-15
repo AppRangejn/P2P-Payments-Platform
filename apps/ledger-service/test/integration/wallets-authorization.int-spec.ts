@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { api, createTestApp, createWallet, registerUser, TestApp } from './helpers';
 
 /**
@@ -73,6 +74,29 @@ describe('F2: wallet ownership and id validation (integration)', () => {
     );
     expect(res.status).toBe(201);
     expect(await ownerBalance()).toBe(90);
+  });
+
+  it('answers a foreign wallet exactly like a non-existent one (no id enumeration)', async () => {
+    const foreign = await api(t.baseUrl, 'GET', `/wallets/${victimWalletId}`, attackerToken);
+    const missing = await api(t.baseUrl, 'GET', `/wallets/${randomUUID()}`, attackerToken);
+    expect(foreign.status).toBe(404);
+    expect(foreign).toEqual(missing);
+  });
+
+  it.each([
+    ['GET', ''],
+    ['POST', '/deposit'],
+    ['POST', '/withdraw'],
+  ])('rejects unauthenticated requests with 401 (%s /wallets/:id%s)', async (method, suffix) => {
+    const res = await api(
+      t.baseUrl,
+      method,
+      `/wallets/${victimWalletId}${suffix}`,
+      undefined,
+      method === 'POST' ? { amount: 1 } : undefined,
+    );
+    expect(res.status).toBe(401);
+    expect(await ownerBalance()).toBeGreaterThan(0);
   });
 
   it.each([

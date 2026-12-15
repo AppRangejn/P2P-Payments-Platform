@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Param,
+  ParseUUIDPipe,
   Post,
   Request,
   UseGuards,
@@ -32,18 +33,31 @@ export class WalletsController {
     return this.wallets.listForUser(req.user.userId);
   }
 
+  // F2: the id must be a UUID (400 otherwise) and the wallet must belong to
+  // the authenticated user (checked in the service, 404 otherwise).
   @Get(':id')
-  getOne(@Param('id') id: string) {
-    return this.wallets.getById(id);
+  getOne(
+    @Request() req: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.wallets.getById(id, req.user.userId);
   }
 
   @Post(':id/deposit')
-  deposit(@Param('id') id: string, @Body() dto: DepositDto) {
-    return this.wallets.deposit(id, dto.amount);
+  deposit(
+    @Request() req: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DepositDto,
+  ) {
+    return this.wallets.deposit(id, req.user.userId, dto.amount);
   }
 
   @Post(':id/withdraw')
-  withdraw(@Param('id') id: string, @Body() dto: WithdrawDto) {
-    return this.wallets.withdraw(id, dto.amount);
+  withdraw(
+    @Request() req: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: WithdrawDto,
+  ) {
+    return this.wallets.withdraw(id, req.user.userId, dto.amount);
   }
 }

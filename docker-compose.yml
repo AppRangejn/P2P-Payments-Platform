@@ -1,6 +1,35 @@
-version: '3.8'
+# Infrastructure notes:
+# - One Postgres per service (database-per-service, spec §2 / §4.3).
+# - Kafka (KRaft, no ZooKeeper) for domain events, Redis for rate limits,
+#   WebSocket fan-out and caches. See README for the reasoning.
+# - Every host port is bound to 127.0.0.1 only: reachable from this machine for
+#   local development, never from the LAN.
+# - Credentials below are local-development defaults; override them through a
+#   root `.env` file (see `.env.example`).
+# - App containers start only after their dependencies report healthy.
+
+x-app-healthcheck: &app-healthcheck
+  # TCP probe on the app port: no app code needed until real /health endpoints exist.
+  test:
+    [
+      'CMD',
+      'node',
+      '-e',
+      "require('net').connect(process.env.PORT,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))",
+    ]
+  interval: 10s
+  timeout: 3s
+  retries: 6
+  start_period: 20s
+
+x-pg-healthcheck: &pg-healthcheck
+  test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+  interval: 5s
+  timeout: 3s
+  retries: 10
 
 services:
+  # ---------------------------------------------------------------- databases
   ledger-db:
     image: postgres:16-alpine
     environment:
@@ -8,45 +37,185 @@ services:
       POSTGRES_PASSWORD: ledger
       POSTGRES_DB: ledger
     ports:
-      - '5433:5432'
+      - '127.0.0.1:5433:5432'
     volumes:
       - ledger-db-data:/var/lib/postgresql/data
+    healthcheck: *pg-healthcheck
+    restart: unless-stopped
 
+  payments-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${PAYMENTS_DB_USER:-payments}
+      POSTGRES_PASSWORD: ${PAYMENTS_DB_PASSWORD:-payments}
+      POSTGRES_DB: ${PAYMENTS_DB_NAME:-payments}
+    ports:
+      - '127.0.0.1:5434:5432'
+    volumes:
+      - payments-db-data:/var/lib/postgresql/data
+    healthcheck: *pg-healthcheck
+    restart: unless-stopped
+
+  notifications-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${NOTIFICATIONS_DB_USER:-notifications}
+      POSTGRES_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:-notifications}
+      POSTGRES_DB: ${NOTIFICATIONS_DB_NAME:-notifications}
+    ports:
+      - '127.0.0.1:5435:5432'
+    volumes:
+      - notifications-db-data:/var/lib/postgresql/data
+    healthcheck: *pg-healthcheck
+    restart: unless-stopped
+
+  # ------------------------------------------------------------ messaging/cache
+  kafka:
+    image: apache/kafka:4.1.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # INTERNAL: other containers (kafka:9092). EXTERNAL: host tools (localhost:9094).
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      # Topics are created explicitly by kafka-init; typos must not create topics.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 6
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    ports:
+      - '127.0.0.1:9094:9094'
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          '/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1',
+        ]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
+  # One-shot job: creates domain topics (idempotent: --if-not-exists), then exits.
+  kafka-init:
+    image: apache/kafka:4.1.1
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ['/bin/sh', '-c']
+    command:
+      - |
+        set -e
+        for t in ledger.events.v1 payments.events.v1 ledger.events.v1.dlq payments.events.v1.dlq; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 \
+            --create --if-not-exists --topic "$$t" --partitions 6 --replication-factor 1
+        done
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list
+    restart: 'no'
+
+  redis:
+    image: redis:8-alpine
+    command:
+      [
+        'redis-server',
+        '--requirepass',
+        '${REDIS_PASSWORD:-dev-redis-password}',
+        '--appendonly',
+        'yes',
+      ]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-dev-redis-password}
+    ports:
+      - '127.0.0.1:6379:6379'
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # ------------------------------------------------------------------ services
   ledger-service:
     build: ./apps/ledger-service
     env_file: ./apps/ledger-service/.env.example
     environment:
       DATABASE_HOST: ledger-db
     depends_on:
-      - ledger-db
+      ledger-db:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
     ports:
-      - '3001:3001'
+      - '127.0.0.1:3001:3001'
+    healthcheck: *app-healthcheck
+    restart: unless-stopped
 
   payments-service:
     build: ./apps/payments-service
     env_file: ./apps/payments-service/.env.example
     depends_on:
-      - ledger-service
+      payments-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      ledger-service:
+        condition: service_healthy
     ports:
-      - '3002:3002'
+      - '127.0.0.1:3002:3002'
+    healthcheck: *app-healthcheck
+    restart: unless-stopped
 
   notifications-service:
     build: ./apps/notifications-service
     env_file: ./apps/notifications-service/.env.example
+    depends_on:
+      notifications-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
     ports:
-      - '3003:3003'
+      - '127.0.0.1:3003:3003'
+    healthcheck: *app-healthcheck
+    restart: unless-stopped
 
   frontend:
     build: ./apps/frontend
     env_file: ./apps/frontend/.env.example
     environment:
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
       LEDGER_SERVICE_URL: http://ledger-service:3001
       PAYMENTS_SERVICE_URL: http://payments-service:3002
     depends_on:
-      - ledger-service
-      - payments-service
+      ledger-service:
+        condition: service_healthy
+      payments-service:
+        condition: service_healthy
     ports:
-      - '3000:3000'
+      - '127.0.0.1:3000:3000'
+    healthcheck: *app-healthcheck
+    restart: unless-stopped
 
 volumes:
   ledger-db-data:
+  payments-db-data:
+  notifications-db-data:
+  kafka-data:
+  redis-data:

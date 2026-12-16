@@ -285,7 +285,7 @@ foreign key); one wallet per owner and currency.
 superuser in compose), which could disable triggers; a separate least-privilege
 role for the app (no `UPDATE`/`DELETE`/`TRUNCATE` on `events`/`postings`) is
 planned. Old idempotency keys and published outbox rows are cleaned up by the
-retention job (see "Retention"), and deposit/withdraw are not rate-limited yet (BFF / throttler). Deposit is a
+retention job (see "Retention"), and rate limits are in place (see "Rate limits") (BFF / throttler). Deposit is a
 self-service mock rail by design (spec §9).
 
 **Load:** the system accounts that pair with every deposit/withdrawal are
@@ -596,3 +596,49 @@ growing forever. The spec sets no retention period, so these are our choices:
   unpublished rows kept, concurrent runs delete each row once, event tables
   untouched, key replays before the purge and executes again after it), plus a
   unit test for the 409 on a key purged mid-request.
+
+## Rate limits (ledger-service)
+
+Spec §4.3 asks for rate limiting on login and transfer creation. Transfers live in
+payments (not built yet), so this step covers ledger's own endpoints. Reasoning in
+ADR 0006. Counters are in Redis (shared by all instances) through
+`@nestjs/throttler` with a small custom storage (one atomic Lua script).
+
+| Route | Limit | Key |
+|---|---|---|
+| `POST /auth/register` | 10 / hour | socket address |
+| `POST /auth/login` | 30 / minute and 10 / 15 minutes | socket address; email (case-insensitive, hashed) |
+| `POST /auth/refresh` | 60 / minute | socket address |
+| `POST /wallets/:id/deposit`, `/withdraw` | 30 / minute each | authenticated user |
+
+Over the limit: **429** with `Retry-After-<throttler>` (seconds) and `X-RateLimit-*`
+headers; the client stays blocked for one window.
+
+- **Forged `X-Forwarded-For` does not help:** the address is the socket address and
+  `trust proxy` is off (tested). The BFF must do the same and apply the real
+  per-client limit; behind it, all ledger calls share the BFF's address, so the
+  address limits here are only a backstop.
+- **Order:** on deposit/withdraw the limiter runs after JWT authentication, so a
+  request with a bad token gets 401 and spends nobody's budget (tested).
+- **Fail open:** if Redis is down, requests are served and a warning is logged (max
+  one per 10 s). A missing limit is a smaller outage than no login.
+- **Known trade-off:** the per-email limit lets someone lock a known email out of
+  login for 15 minutes. Chosen over unlimited password guessing.
+- IPv6 addresses are counted per /64 prefix (throttler default), so rotating
+  addresses inside one subnet does not help. `RATE_LIMIT_ENABLED=false` is
+  refused when `NODE_ENV=production` (the Docker image sets it).
+- Not limited: `/internal/v1` (service tokens) and admin routes. **Gap:**
+  `POST /wallets` (creating wallets) is not limited yet; it needs a per-user cap
+  rather than a rate (follow-up).
+- **Config** (`.env.example`): `RATE_LIMIT_ENABLED` (`true`/`false`, off only for
+  tests), `REDIS_HOST`, `REDIS_PORT`. `REDIS_PASSWORD` is passed by compose from the
+  root `.env`, not stored in `.env.example`. New dependencies: `@nestjs/throttler`,
+  `ioredis` (no install scripts).
+- **Tests:** unit `test/rate-limit` (trackers, every auth route declares a policy,
+  storage fail-open, env), integration `rate-limit.int-spec.ts` (real Redis: 429 +
+  Retry-After, case-insensitive email, 30 parallel logins let exactly 10 through,
+  forged `X-Forwarded-For`, per-user deposit limit, junk token spends nothing, no
+  email in keys) and `rate-limit-failopen.int-spec.ts` (Redis unreachable). All other
+  integration specs run with the limits off (`createTestApp` default) because they
+  register many users from one address. CI starts the compose Redis for them.
+

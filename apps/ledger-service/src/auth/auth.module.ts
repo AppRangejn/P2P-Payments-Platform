@@ -1,3 +1,4 @@
+import { RateLimitModule } from '../rate-limit/rate-limit.module';
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
@@ -14,6 +15,7 @@ import { TOKEN_KEYS, tokenKeysFromConfig } from './token-keys';
     TypeOrmModule.forFeature([User]),
     PassportModule,
     JwtModule.register({}),
+    RateLimitModule,
   ],
   controllers: [AuthController],
   providers: [

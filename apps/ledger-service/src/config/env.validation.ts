@@ -1,5 +1,6 @@
 import { plainToInstance } from 'class-transformer';
 import {
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsString,
@@ -123,13 +124,39 @@ export class EnvironmentVariables {
   /** `host:port[,host:port]`; required only while the relay is enabled. */
   @ValidateIf((o: EnvironmentVariables) => o.OUTBOX_RELAY_INTERVAL_MS > 0)
   @Matches(/^[^\s,:]+:[0-9]{1,5}(,[^\s,:]+:[0-9]{1,5})*$/, {
-    message: 'KAFKA_BROKERS must be host:port[,host:port] while the relay is on',
+    message:
+      'KAFKA_BROKERS must be host:port[,host:port] while the relay is on',
   })
   KAFKA_BROKERS: string = '';
 
   @IsString()
   @IsNotEmpty()
   KAFKA_CLIENT_ID: string = 'ledger-service';
+
+  /**
+   * Rate limits (ADR 0006). A string, not a boolean: with implicit conversion
+   * the text "false" would become `true`. Turn off only for tests/local runs.
+   */
+  @IsIn(['true', 'false'])
+  RATE_LIMIT_ENABLED: string = 'true';
+
+  /** Redis for the shared rate-limit counters; required while limits are on. */
+  @ValidateIf((o: EnvironmentVariables) => o.RATE_LIMIT_ENABLED === 'true')
+  @IsString()
+  @IsNotEmpty()
+  REDIS_HOST: string = '';
+
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  REDIS_PORT: number = 6379;
+
+  /**
+   * Never in `.env.example` (compose loads it: it would be a published
+   * secret). Compose passes it from the root `.env` instead.
+   */
+  @IsString()
+  REDIS_PASSWORD: string = '';
 
   /** Comma-separated browser origins allowed by CORS; empty = no CORS. */
   @IsString()
@@ -183,6 +210,16 @@ export function validateEnv(
       )
       .join('; ');
     throw new Error(`Invalid environment: ${details}`);
+  }
+  // Limits are a security control: they may be switched off for tests and local
+  // runs, never in a production image (Dockerfile sets NODE_ENV=production).
+  if (
+    String(config.NODE_ENV) === 'production' &&
+    validated.RATE_LIMIT_ENABLED === 'false'
+  ) {
+    throw new Error(
+      'Invalid environment: RATE_LIMIT_ENABLED=false is not allowed in production',
+    );
   }
   return validated;
 }

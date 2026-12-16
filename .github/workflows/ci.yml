@@ -75,7 +75,8 @@ jobs:
       - run: npm ci
       # Outbox relay tests need a real broker: the compose one (host listener
       # localhost:9094, topics are created by the tests themselves).
-      - name: Start Kafka
+      # Rate-limit tests need the compose Redis (127.0.0.1:6379, dev password).
+      - name: Start Kafka and Redis
         working-directory: .
-        run: docker compose up -d --wait kafka
+        run: docker compose up -d --wait kafka redis
       - run: npm run test:int

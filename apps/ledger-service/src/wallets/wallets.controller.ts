@@ -10,7 +10,9 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import { Response } from 'express';
+import { RATE_LIMITS, RateLimit } from '../rate-limit/rate-limit.policy';
 import { parseCorrelationId, parseIdempotencyKey } from '../ledger/idempotency';
 import { reply } from '../ledger/http-reply';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -51,7 +53,11 @@ export class WalletsController {
   // Optional `Idempotency-Key`: a retry with the same key and body returns the
   // stored response (header `Idempotent-Replayed: true`) without moving money
   // again; the same key with a different body is a 422.
+  // Class guard JwtAuthGuard runs first, so only authenticated callers spend
+  // the per-user budget (ADR 0006).
   @Post(':id/deposit')
+  @UseGuards(ThrottlerGuard)
+  @RateLimit(RATE_LIMITS.money)
   async deposit(
     @Request() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) id: string,
@@ -68,7 +74,11 @@ export class WalletsController {
     return reply(res, await this.wallets.deposit(id, req.user.userId, dto.amount, options));
   }
 
+  // Class guard JwtAuthGuard runs first, so only authenticated callers spend
+  // the per-user budget (ADR 0006).
   @Post(':id/withdraw')
+  @UseGuards(ThrottlerGuard)
+  @RateLimit(RATE_LIMITS.money)
   async withdraw(
     @Request() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) id: string,

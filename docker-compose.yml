@@ -164,6 +164,8 @@ services:
     env_file: ./apps/ledger-service/.env.example
     environment:
       DATABASE_HOST: ledger-db
+      # Secret from the root .env (never from the app's .env.example).
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-dev-redis-password}
     # Only its own private key + the public keys (volume subpaths, read-only).
     volumes:
       - type: volume
@@ -182,6 +184,8 @@ services:
       auth-keys-init:
         condition: service_completed_successfully
       ledger-db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
       kafka-init:
         condition: service_completed_successfully

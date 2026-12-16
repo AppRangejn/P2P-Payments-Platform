@@ -9,6 +9,7 @@ const base = {
   JWT_ACCESS_PRIVATE_KEY_FILE: '/k',
   SERVICE_TOKEN_PUBLIC_KEY_FILES: '/s',
   JWT_REFRESH_SECRET_FILE: '/r',
+  REDIS_HOST: 'redis',
 };
 
 describe('env validation: outbox relay', () => {

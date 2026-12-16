@@ -96,7 +96,25 @@ export interface TestApp {
   keys: TestKeys;
 }
 
-export async function createTestApp(): Promise<TestApp> {
+const redis = {
+  host: process.env.TEST_REDIS_HOST ?? '127.0.0.1',
+  port: Number(process.env.TEST_REDIS_PORT ?? 6379),
+  // Compose default; override with TEST_REDIS_PASSWORD if the root .env does.
+  password: process.env.TEST_REDIS_PASSWORD ?? 'dev-redis-password',
+};
+
+/**
+ * `rateLimit: true` turns the real Redis-backed limits on (only the rate-limit
+ * spec does). Everything else registers many users from one address and
+ * would trip them, so they are off by default.
+ */
+export async function createTestApp(
+  opts: { rateLimit?: boolean; redisPort?: number } = {},
+): Promise<TestApp> {
+  process.env.RATE_LIMIT_ENABLED = opts.rateLimit ? 'true' : 'false';
+  process.env.REDIS_HOST = redis.host;
+  process.env.REDIS_PORT = String(opts.redisPort ?? redis.port);
+  process.env.REDIS_PASSWORD = redis.password;
   // Fresh ES256 keys per test file, written to a temp dir and passed the same
   // way production gets them (file paths in env, ADR 0005).
   const keys = writeTestKeys();

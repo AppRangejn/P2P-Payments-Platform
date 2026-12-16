@@ -1,6 +1,7 @@
 import { IsIn } from 'class-validator';
+import { SUPPORTED_CURRENCIES } from '../../ledger/domain/currencies';
 
 export class CreateWalletDto {
-  @IsIn(['USD', 'EUR', 'UAH'])
+  @IsIn(SUPPORTED_CURRENCIES)
   currency: string;
 }

@@ -65,6 +65,7 @@
     "collectCoverageFrom": [
       "src/**/*.(t|j)s"
     ],
+    "workerThreads": true,
     "testPathIgnorePatterns": [
       "/node_modules/",
       "/test/integration/"

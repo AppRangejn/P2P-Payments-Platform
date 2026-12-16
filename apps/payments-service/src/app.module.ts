@@ -1,8 +1,30 @@
 import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { AuthModule } from './auth/auth.module';
+import { validateEnv } from './config/env.validation';
+import { postgresOptions } from './database/postgres-options';
 import { TransfersModule } from './transfers/transfers.module';
 
 @Module({
-  imports: [ConfigModule.forRoot({ isGlobal: true }), TransfersModule],
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
+    TypeOrmModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        ...postgresOptions({
+          host: config.getOrThrow('DATABASE_HOST'),
+          port: config.getOrThrow('DATABASE_PORT'),
+          username: config.getOrThrow('DATABASE_USER'),
+          password: config.getOrThrow('DATABASE_PASSWORD'),
+          database: config.getOrThrow('DATABASE_NAME'),
+          poolMax: config.getOrThrow('DATABASE_POOL_MAX'),
+        }),
+        autoLoadEntities: true,
+      }),
+    }),
+    AuthModule,
+    TransfersModule,
+  ],
 })
 export class AppModule {}

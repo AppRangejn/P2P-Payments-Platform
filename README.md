@@ -471,3 +471,33 @@ parallel writes (the test fails without `REPEATABLE READ`), and corruption
 that must be detected and restored: an edited balance, a drifted status and
 version, a hold row closed behind the ledger's back, and an unbalanced entry
 inserted with the trigger bypassed.
+
+## Admin: wallet event log
+
+`GET /admin/v1/wallets/:id/events[?after=<streamVersion>&limit=<1..200>]`,
+admin role only (same guard as reconciliation: 401 without a token, 403 for a
+regular user, even for their own wallet). Implemented in `EventLogService`
+(`apps/ledger-service/src/admin/event-log.service.ts`).
+
+- Returns the wallet's event stream oldest first (spec §4.2 Admin): per
+  event `eventId`, `streamVersion`, `globalPosition`, `type`,
+  `storedSchemaVersion`, `occurredAt`, `payload` (shown in the current schema
+  version after upcasting) and `metadata` (actor, on-behalf-of user,
+  correlation id, idempotency key, FX quote). Amounts are minor-unit strings.
+- **Keyset paging**: `after` is the last seen `streamVersion`, the answer's
+  `nextAfter` is the cursor for the next page (`null` on the last one). No
+  `OFFSET`, stable while new events are appended, served by the unique
+  `(stream_id, stream_version)` index. Default page 50, at most 200.
+- **An unreadable event does not break the log.** If an event cannot be
+  upcast (unknown type or a newer schema version), it is returned with its
+  raw payload and an `upcastError`, because an admin looking at a broken
+  stream needs to see it, not get a 500.
+- Unknown wallet: 404; malformed id or paging values, and unknown query
+  parameters: 400. Any wallet may be read by an admin (system accounts too);
+  this is the audit trail, so nothing is filtered out.
+
+Tests (`admin-event-log.int-spec.ts`): access control, order and content of
+a real history (open, deposit, withdraw, hold, capture), isolation between
+wallets, paging without gaps or duplicates (including "limit equals what is
+left" → no phantom next page; a mutation of that comparison fails it),
+validation, and the unreadable-event case.

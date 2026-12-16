@@ -2,19 +2,39 @@ import {
   BadRequestException,
   Controller,
   Get,
+  Param,
+  ParseUUIDPipe,
   Query,
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ReconciliationService } from '../ledger/reconciliation.service';
 import { AdminGuard } from './admin.guard';
+import { EventLogService } from './event-log.service';
+import { EventLogQueryDto } from './dto/event-log-query.dto';
 import { ReconciliationQueryDto } from './dto/reconciliation-query.dto';
 
 /** Admin/observability endpoints (spec §4.2 Admin). Admin role only. */
 @Controller('admin/v1')
 @UseGuards(JwtAuthGuard, AdminGuard)
 export class AdminController {
-  constructor(private readonly reconciliation: ReconciliationService) {}
+  constructor(
+    private readonly reconciliation: ReconciliationService,
+    private readonly eventLog: EventLogService,
+  ) {}
+
+  /**
+   * Event log of one wallet in chronological order, paged by `after` (stream
+   * version). An admin may read any wallet; everyone else is stopped by the
+   * guard. Unknown wallet: 404.
+   */
+  @Get('wallets/:id/events')
+  events(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: EventLogQueryDto,
+  ) {
+    return this.eventLog.read(id, query.after, query.limit);
+  }
 
   /**
    * Global zero-sum for the period plus a full rebuild of every balance from

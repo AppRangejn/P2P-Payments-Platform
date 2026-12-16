@@ -219,3 +219,29 @@ export async function createWallet(
   }
   return created.body.id;
 }
+
+/**
+ * Registers a user, promotes it to admin directly in the database (there is
+ * deliberately no API for that) and logs in again, because the role travels
+ * in the signed access token.
+ */
+export async function adminToken(
+  baseUrl: string,
+  ds: DataSource,
+): Promise<string> {
+  const email = `admin-${randomUUID()}@example.com`;
+  const password = 'password123';
+  const reg = await api(baseUrl, 'POST', '/auth/register', undefined, {
+    email,
+    password,
+  });
+  if (reg.status !== 201) throw new Error(`register failed: ${reg.status}`);
+  await ds.query(`UPDATE "users" SET "role" = 'admin' WHERE "email" = $1`, [
+    email,
+  ]);
+  const login = await api(baseUrl, 'POST', '/auth/login', undefined, {
+    email,
+    password,
+  });
+  return login.body.accessToken;
+}

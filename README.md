@@ -642,3 +642,42 @@ headers; the client stays blocked for one window.
   integration specs run with the limits off (`createTestApp` default) because they
   register many users from one address. CI starts the compose Redis for them.
 
+
+## Load / race test (ledger-service)
+
+Spec §6 asks for concurrent operations on one wallet whose total exceeds the
+balance only if they all succeed. Transfer creation lives in payments (not built
+yet), so the test races the ledger primitives the saga uses: **hold → capture**.
+`apps/ledger-service/test/integration/ledger-load.int-spec.ts`, real Postgres,
+HTTP through the full Nest stack, one instance, DB pool of 20.
+
+| Scenario | Asserted |
+|---|---|
+| 200 parallel holds of 10.00 on a 1000.00 wallet | at most 100 win; `held` equals winners × 10.00; `available` = balance − held ≥ 0; losers are 400 or 409, never 5xx |
+| Capture every winning hold in parallel into one wallet | each hold captured exactly once (409 lock timeouts retried); sender and recipient balances match to the cent |
+| 20 parallel captures of the same hold, distinct keys | exactly one 200; wallets 60.00 / 40.00 |
+| 300 random ops (deposit, withdraw, hold+release, hold+capture) on 8 wallets | no 5xx, `available = balance − held ≥ 0` everywhere |
+
+Every scenario ends with the test-side reconciliation (rebuild from events equals
+the projection, SUM(postings) = 0 globally, per currency and per entry).
+
+**Results** (laptop, Postgres 16 in Docker, app and DB on one machine, 3 runs;
+informational, timings are printed as `[load]` lines and never asserted):
+
+| Scenario | Wall time | Throughput | Latency p50 / p95 / p99 |
+|---|---|---|---|
+| 200 parallel holds, one wallet (100 won) | 0.84–0.98 s | 205–239 req/s | 0.59–0.67 / 0.80–0.93 / 0.82–0.96 s |
+| 100 parallel captures, one recipient | 0.59–1.04 s | 96–169 req/s | 0.37–0.68 / 0.57–0.98 / 0.58–1.00 s |
+| 20 parallel captures, one hold | 56–59 ms | ~350 req/s | 40 / 55 / 55 ms |
+| 300 mixed ops, 8 wallets | 1.2–1.5 s | 197–249 req/s | 0.78–0.97 / 1.14–1.44 / 1.18–1.50 s |
+
+Reading: requests on one wallet serialize on its row lock, so throughput per
+wallet is roughly 100–250 commands/s here and latency under a 200-wide burst is
+about the burst's drain time. That is the intended cost of the lock (invariant 3);
+different wallets proceed in parallel. The spec gives no throughput target; no
+tuning was done. Not covered by this test: multiple ledger instances, payments
+in front, and sustained (minutes-long) load. Duplicate-key races are tested in
+`wallets-idempotency.int-spec.ts`, capture vs release and vs expiry in
+`internal-api.int-spec.ts`.
+
+Run: `cd apps/ledger-service && npx jest --config test/jest-integration.json --runInBand test/integration/ledger-load`.

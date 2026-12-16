@@ -12,6 +12,7 @@
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "typecheck": "tsc --noEmit",
+    "migration:run": "ts-node src/database/migrate.ts",
     "lint:check": "eslint \"{src,test}/**/*.ts\"",
     "test:int": "jest --config test/jest-integration.json --runInBand"
   },

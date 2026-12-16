@@ -7,6 +7,7 @@ import { AuthModule } from '../../src/auth/auth.module';
 import { User } from '../../src/auth/entities/user.entity';
 import { WalletsModule } from '../../src/wallets/wallets.module';
 import { Wallet } from '../../src/wallets/entities/wallet.entity';
+import { postgresOptions } from '../../src/database/postgres-options';
 
 /**
  * Integration-test harness: the real ledger HTTP stack (controllers, guards,
@@ -14,7 +15,8 @@ import { Wallet } from '../../src/wallets/entities/wallet.entity';
  *
  * Uses a dedicated database (default `ledger_test` on the compose ledger-db,
  * 127.0.0.1:5433) that is created on demand and whose schema is dropped and
- * re-synchronised for every test file, so dev data is never touched.
+ * rebuilt from the real migrations for every test file, so dev data is never
+ * touched and the tests run on the schema production gets.
  */
 const db = {
   host: process.env.TEST_DATABASE_HOST ?? '127.0.0.1',
@@ -48,6 +50,28 @@ async function ensureDatabase(): Promise<void> {
   }
 }
 
+/** Empties the throwaway test database and re-applies all migrations. */
+async function resetDatabase(): Promise<void> {
+  const ds = new DataSource(
+    postgresOptions({
+      host: db.host,
+      port: db.port,
+      username: db.user,
+      password: db.password,
+      database: db.database,
+      poolMax: 2,
+    }),
+  );
+  await ds.initialize();
+  try {
+    await ds.query('DROP SCHEMA public CASCADE');
+    await ds.query('CREATE SCHEMA public');
+    await ds.runMigrations({ transaction: 'each' });
+  } finally {
+    await ds.destroy();
+  }
+}
+
 export interface TestApp {
   app: INestApplication;
   baseUrl: string;
@@ -58,6 +82,7 @@ export async function createTestApp(): Promise<TestApp> {
   process.env.JWT_ACCESS_SECRET = 'int-test-access';
   process.env.JWT_REFRESH_SECRET = 'int-test-refresh';
   await ensureDatabase();
+  await resetDatabase();
 
   // Mirrors AppModule, but points TypeORM at the throwaway test database.
   @Module({
@@ -70,8 +95,7 @@ export async function createTestApp(): Promise<TestApp> {
         password: db.password,
         database: db.database,
         entities: [User, Wallet],
-        synchronize: true,
-        dropSchema: true,
+        synchronize: false,
       }),
       AuthModule,
       WalletsModule,

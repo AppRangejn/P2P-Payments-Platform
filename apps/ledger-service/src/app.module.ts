@@ -1,23 +1,30 @@
 import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from './auth/auth.module';
 import { WalletsModule } from './wallets/wallets.module';
 import { User } from './auth/entities/user.entity';
 import { Wallet } from './wallets/entities/wallet.entity';
+import { validateEnv } from './config/env.validation';
+import { postgresOptions } from './database/postgres-options';
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
-    TypeOrmModule.forRoot({
-      type: 'postgres',
-      host: process.env.DATABASE_HOST,
-      port: Number(process.env.DATABASE_PORT ?? 5432),
-      username: process.env.DATABASE_USER,
-      password: process.env.DATABASE_PASSWORD,
-      database: process.env.DATABASE_NAME,
-      entities: [User, Wallet],
-      synchronize: true, // OK для стартового репо; у бойовому коді — міграції
+    ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
+    TypeOrmModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        ...postgresOptions({
+          host: config.getOrThrow('DATABASE_HOST'),
+          port: config.getOrThrow<number>('DATABASE_PORT'),
+          username: config.getOrThrow('DATABASE_USER'),
+          password: config.getOrThrow('DATABASE_PASSWORD'),
+          database: config.getOrThrow('DATABASE_NAME'),
+          poolMax: config.getOrThrow<number>('DATABASE_POOL_MAX'),
+        }),
+        // Schema comes from migrations (run before start), not synchronize.
+        entities: [User, Wallet],
+      }),
     }),
     AuthModule,
     WalletsModule,

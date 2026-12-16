@@ -51,7 +51,7 @@ cd apps/ledger-service && npm test
 ## Found issues (starter code)
 
 Each issue was reproduced by a test that was committed **red** first
-(`b6d7939`), then fixed in the following commit. Line references point to the
+(`b6d7939` for F1–F3, `fbb0de9` for F4), then fixed in the following commit. Line references point to the
 starter commit `b48f595`.
 
 Run the proofs:
@@ -137,6 +137,48 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
   real code it passes.
 - **Fix:** the test above.
 - **Contract/behaviour change:** none.
+
+### F4. Old refresh tokens stay valid after rotation (bcrypt truncation)
+
+- Category: security (authentication, token revocation).
+- Where:
+  - `apps/ledger-service/src/auth/auth.service.ts:80` stores
+    `bcrypt.hash(refreshToken)`;
+  - `:63` checks it with `bcrypt.compare` (starter `b48f595`).
+- Problem:
+  - bcrypt uses only the first 72 bytes of its input. For a refresh JWT that
+    is the header and the first characters of the payload, which are the same
+    for every token of a user.
+  - So every refresh token the user ever got matches the stored hash.
+    Rotation (refresh, new login) revokes nothing, and a stolen refresh token
+    works until it expires (7 days).
+  - Two parallel refreshes with one token both succeed.
+- How found: security review of the auth key change (step 4). Confirmed by
+  comparing two tokens of one user against one bcrypt hash.
+- Reproduced by: `test/integration/auth-refresh.int-spec.ts` (all three
+  tests red before the fix, commit `fbb0de9`):
+  - *rejects a refresh token that was already rotated*;
+  - *rejects the previous refresh token after a new login*;
+  - *lets only one of two parallel refreshes with the same token succeed*.
+- Fix:
+  - The stored value is the SHA-256 of the whole token. A refresh token is
+    a signed high-entropy value, not a password, so a slow hash adds nothing.
+  - Rotation is one conditional `UPDATE … WHERE "id" = $1 AND
+    "refreshTokenHash" = <hash of the presented token>`. A rotated token no
+    longer matches, and of two parallel refreshes exactly one wins.
+  - Refresh tokens also carry a unique `jti` since the auth key change.
+- Contract/behaviour change:
+  - A refresh token can be used once.
+  - After a new login only the newest refresh token works.
+  - Hashes stored before this change no longer match, so users log in again
+    (already the case with the ES256 switch).
+- Known limits (kept from the starter model, planned with the BFF session
+  work):
+  - one refresh token per user, so a login on a second device ends the first
+    one's refresh;
+  - no logout endpoint yet;
+  - no reuse detection. A rotated token that comes back only gets 401; it
+    does not revoke the whole session (OAuth security BCP §4.14).
 
 ### Changes to existing tests
 

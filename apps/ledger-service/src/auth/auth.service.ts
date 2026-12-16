@@ -4,7 +4,7 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
@@ -77,14 +77,30 @@ export class AuthService {
     if (!user || !user.refreshTokenHash) {
       throw new UnauthorizedException('Refresh token відкликано');
     }
-    const matches = await bcrypt.compare(refreshToken, user.refreshTokenHash);
-    if (!matches) {
+    // F4: rotation is one conditional UPDATE: it succeeds only if the stored
+    // hash is still the one of the presented token. A rotated (older) token
+    // no longer matches, and of two parallel refreshes with the same token
+    // exactly one wins; the other gets 401 instead of a second valid pair.
+    const pair = this.signTokens(user);
+    const rotated = await this.users.update(
+      { id: user.id, refreshTokenHash: refreshTokenHash(refreshToken) },
+      { refreshTokenHash: refreshTokenHash(pair.refreshToken) },
+    );
+    if (rotated.affected !== 1) {
       throw new UnauthorizedException('Refresh token відкликано');
     }
-    return this.issueTokens(user);
+    return pair;
   }
 
+  /** Login/register: a new pair replaces (revokes) any earlier refresh token. */
   private async issueTokens(user: User): Promise<TokenPair> {
+    const pair = this.signTokens(user);
+    user.refreshTokenHash = refreshTokenHash(pair.refreshToken);
+    await this.users.save(user);
+    return pair;
+  }
+
+  private signTokens(user: User): TokenPair {
     // Access: ES256, verifiable by every service with the public key only.
     const accessToken = this.jwt.sign(
       { sub: user.id, email: user.email, role: user.role },
@@ -111,8 +127,18 @@ export class AuthService {
         expiresIn: this.keys.refreshTtl,
       },
     );
-    user.refreshTokenHash = await bcrypt.hash(refreshToken, 10);
-    await this.users.save(user);
     return { accessToken, refreshToken };
   }
+}
+
+/**
+ * F4: the stored value for refresh-token revocation. The starter used
+ * bcrypt, which reads only the first 72 bytes: for a JWT that is the header
+ * and the start of the payload, identical for every token of a user, so any
+ * old token matched. A refresh token is a long random-ish signed value (not
+ * a password), so a fast full-length SHA-256 is the right tool: no brute
+ * force concern, and equality can be checked in the UPDATE itself.
+ */
+function refreshTokenHash(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
 }

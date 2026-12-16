@@ -24,6 +24,19 @@ describe('AuthService token profiles', () => {
   const users = {
     findOne: jest.fn(async () => user),
     save: jest.fn(async (u: User) => u),
+    // Conditional UPDATE like Postgres: applies only if every criterion matches.
+    update: jest.fn(
+      async (
+        where: Partial<User>,
+        values: Partial<User>,
+      ): Promise<{ affected: number }> => {
+        const matches = Object.entries(where).every(
+          ([k, v]) => user[k as keyof User] === v,
+        );
+        if (matches) Object.assign(user, values);
+        return { affected: matches ? 1 : 0 };
+      },
+    ),
   };
   const service = new AuthService(users as never, jwt, keys);
 
@@ -74,9 +87,16 @@ describe('AuthService token profiles', () => {
     const first = await issue();
     const second = await issue();
     expect(first.refreshToken).not.toBe(second.refreshToken);
-    // bcrypt hash of the latest refresh token is stored by issueTokens.
+    // Only the latest refresh token is accepted (F4: older ones are revoked).
+    await expect(service.refresh(first.refreshToken)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
     const refreshed = await service.refresh(second.refreshToken);
     expect(refreshed.accessToken).toBeDefined();
+    // ...and it is rotated: using it a second time fails.
+    await expect(service.refresh(second.refreshToken)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
   });
 
   it('rejects an access token used as a refresh token', async () => {

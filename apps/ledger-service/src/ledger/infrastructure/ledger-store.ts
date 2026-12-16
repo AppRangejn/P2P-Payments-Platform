@@ -279,6 +279,15 @@ export class LedgerStore {
              WHERE "scope" = $1 AND "idempotency_key" = $2`,
             [idem.scope, idem.key],
           );
+          if (!stored) {
+            // The key expired and the retention job deleted it between our
+            // claim attempt and this read (only possible for a key older than
+            // IDEMPOTENCY_RETENTION_HOURS). Nothing was executed; a retry
+            // claims the key afresh instead of failing with a 500.
+            throw new ConflictException(
+              'Idempotency-Key expired while the request was processed; retry',
+            );
+          }
           if (stored.request_hash !== idem.requestHash) {
             throw new UnprocessableEntityException(
               'Idempotency-Key was already used for a different request',

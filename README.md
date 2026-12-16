@@ -284,8 +284,8 @@ foreign key); one wallet per owner and currency.
 **Known gaps (planned):** the app connects as the database owner (a
 superuser in compose), which could disable triggers; a separate least-privilege
 role for the app (no `UPDATE`/`DELETE`/`TRUNCATE` on `events`/`postings`) is
-planned. Old idempotency keys are not cleaned up yet (retention job), and
-deposit/withdraw are not rate-limited yet (BFF / throttler). Deposit is a
+planned. Old idempotency keys and published outbox rows are cleaned up by the
+retention job (see "Retention"), and deposit/withdraw are not rate-limited yet (BFF / throttler). Deposit is a
 self-service mock rail by design (spec §9).
 
 **Load:** the system accounts that pair with every deposit/withdrawal are
@@ -566,3 +566,33 @@ broker.
 Not done (proposed): cleanup of old published rows, an outbox-lag metric/alert
 (oldest unpublished age), consumers (notifications/payments) and their
 `processed_events` dedupe.
+
+## Retention: idempotency keys and published outbox rows
+
+A background job (`src/retention`, off the request path) keeps two tables from
+growing forever. The spec sets no retention period, so these are our choices:
+
+- **Idempotency keys** (`processed_commands`) are deleted after
+  `IDEMPOTENCY_RETENTION_HOURS` (default 168 = 7 days, **floor 24 h** enforced
+  at startup). Trade-off, stated plainly: once a key is purged, a retry with
+  the same key executes again (new money movement). The window must outlive any
+  client or saga retry horizon; the payments saga must keep its whole retry budget
+  (timeouts + backoff, ADR 0004) well under 24 h, a constraint to keep when it
+  is built; 7 days is then generous. A request that races with the purge of its
+  own (expired) key gets **409** and can be retried, never a 500.
+- **Outbox** rows are deleted only when `published_at` is set and older than
+  `OUTBOX_RETENTION_HOURS` (default 168). Unpublished rows are never deleted,
+  however old, so a long Kafka outage loses nothing (the backlog is the thing
+  to alert on, still a follow-up). The event store, postings and projections
+  are never pruned (they are the record of truth and feed reconciliation).
+- **Mechanics:** every `RETENTION_INTERVAL_MS` (default 1 h, 0 = off) each
+  table is cleared in batches of `RETENTION_BATCH_SIZE` (default 1000, at most
+  50 batches per run) with `DELETE ... WHERE ctid IN (SELECT ... FOR UPDATE
+  SKIP LOCKED)`. Several instances can run it at once without double work or
+  waiting; a crash loses nothing. New migration adds the partial index
+  `ix_outbox_published`; idempotency keys already had `created_at` indexed.
+- Tests: unit `test/retention` (batching, cutoffs, failure isolation, env
+  floor), integration `retention.int-spec.ts` (cutoffs on real Postgres,
+  unpublished rows kept, concurrent runs delete each row once, event tables
+  untouched, key replays before the purge and executes again after it), plus a
+  unit test for the 409 on a key purged mid-request.

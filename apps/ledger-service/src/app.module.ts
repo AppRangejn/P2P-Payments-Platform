@@ -6,6 +6,7 @@ import { WalletsModule } from './wallets/wallets.module';
 import { AdminModule } from './admin/admin.module';
 import { InternalModule } from './internal/internal.module';
 import { OutboxModule } from './outbox/outbox.module';
+import { RetentionModule } from './retention/retention.module';
 import { User } from './auth/entities/user.entity';
 import { Wallet } from './wallets/entities/wallet.entity';
 import { validateEnv } from './config/env.validation';
@@ -34,6 +35,7 @@ import { postgresOptions } from './database/postgres-options';
     InternalModule,
     AdminModule,
     OutboxModule,
+    RetentionModule,
   ],
 })
 export class AppModule {}

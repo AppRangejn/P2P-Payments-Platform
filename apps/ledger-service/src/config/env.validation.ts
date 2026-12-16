@@ -71,6 +71,34 @@ export class EnvironmentVariables {
   @Max(1000)
   HOLD_EXPIRY_BATCH_SIZE: number = 100;
 
+  /** How often the retention cleanup runs; 0 turns it off (tests only). */
+  @IsInt()
+  @Min(0)
+  @Max(86400000)
+  RETENTION_INTERVAL_MS: number = 3600000;
+
+  /**
+   * How long idempotency keys are kept. After that a retry with the same key
+   * would execute again, so the floor is 24 h: longer than any realistic
+   * client or saga retry horizon.
+   */
+  @IsInt()
+  @Min(24)
+  @Max(8760)
+  IDEMPOTENCY_RETENTION_HOURS: number = 168;
+
+  /** How long already-published outbox rows are kept (debugging / replay aid). */
+  @IsInt()
+  @Min(1)
+  @Max(8760)
+  OUTBOX_RETENTION_HOURS: number = 168;
+
+  /** Rows deleted per statement by the retention job. */
+  @IsInt()
+  @Min(1)
+  @Max(10000)
+  RETENTION_BATCH_SIZE: number = 1000;
+
   /** How often the outbox relay polls; 0 turns it off (tests, no broker). */
   @IsInt()
   @Min(0)

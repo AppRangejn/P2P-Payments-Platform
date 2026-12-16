@@ -7,6 +7,7 @@ import { DataSource } from 'typeorm';
 import { AuthModule } from '../../src/auth/auth.module';
 import { User } from '../../src/auth/entities/user.entity';
 import { WalletsModule } from '../../src/wallets/wallets.module';
+import { AdminModule } from '../../src/admin/admin.module';
 import { InternalModule } from '../../src/internal/internal.module';
 import { Wallet } from '../../src/wallets/entities/wallet.entity';
 import { postgresOptions } from '../../src/database/postgres-options';
@@ -123,6 +124,7 @@ export async function createTestApp(): Promise<TestApp> {
       AuthModule,
       WalletsModule,
       InternalModule,
+      AdminModule,
     ],
   })
   class TestAppModule {}

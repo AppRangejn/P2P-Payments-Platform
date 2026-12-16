@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { APP_FILTER } from '@nestjs/core';
+import { ReconciliationService } from './reconciliation.service';
 import { HoldExpiryWorker } from './hold-expiry.worker';
 import { DomainExceptionFilter } from './domain-exception.filter';
 import {
@@ -13,6 +14,7 @@ import {
   providers: [
     LedgerStore,
     HoldExpiryWorker,
+    ReconciliationService,
     {
       provide: LEDGER_OPTIONS,
       inject: [ConfigService],
@@ -26,6 +28,6 @@ import {
     // Global: domain errors map to HTTP the same way from every controller.
     { provide: APP_FILTER, useClass: DomainExceptionFilter },
   ],
-  exports: [LedgerStore],
+  exports: [LedgerStore, ReconciliationService],
 })
 export class LedgerModule {}

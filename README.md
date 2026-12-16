@@ -424,3 +424,50 @@ path as deposits/withdrawals.
   `null`/`undefined` where-value instead of silently dropping the condition
   (that drop would turn "find this user" into "find any user").
 
+
+## Admin: reconciliation
+
+`GET /admin/v1/reconciliation[?from=<ISO 8601>&to=<ISO 8601>]`, admin role
+only (401 without a token, 403 for a regular user; the role is read from the
+signed access token, so a role change applies when the token is renewed).
+Implemented in `ReconciliationService` (`src/ledger/reconciliation.service.ts`).
+
+It answers two spec questions with one report:
+
+1. **Global zero-sum for a period** (§4.2 Admin): per currency, credits,
+   debits and net of all postings in `[from, to)` (half-open, so adjacent
+   periods never double count; no period = all time). Net must be `0`. It also
+   lists any journal entry whose postings of one currency do not sum to zero.
+   The database already refuses such an entry at commit; this check proves it
+   independently of that trigger.
+2. **Rebuild from the event log** (§4.2 Ledger): every account stream is
+   replayed with the same reducer the write path uses and compared with
+   `account_balances` (posted, held, status, version, last position), the open
+   `holds` rows and the sum of the account's postings. The rebuild always
+   covers the whole history, whatever the period.
+
+Design choices:
+- **One snapshot.** Everything runs in one read-only `REPEATABLE READ`
+  transaction, so the report is consistent while the ledger keeps taking
+  writes: no false alarm from a half-applied command and no locks on the money
+  path. A test runs the report repeatedly during parallel deposits.
+- **Bounded memory.** Accounts are replayed in chunks of 200 (keyset on
+  account id), not all at once. Cost is O(events); a 5-minute timeout per
+  statement (not per run) stops a runaway query. One run per instance at a
+  time (409 for a second one); with several replicas runs can overlap, which
+  only costs read load.
+- **The report is the answer.** Inconsistent books are `200` with
+  `consistent: false` and up to 100 readable mismatches (`truncated` says if
+  there were more). A stream the reducer rejects is reported as a mismatch,
+  not as a 500.
+- Not done yet: a scheduled run (this is an on-demand call) and an alert.
+  The test-side oracle `test/integration/reconcile.ts` stays independent of
+  the production code on purpose.
+
+Tests (`admin-reconciliation.int-spec.ts`): access control, consistent books
+after deposits, a withdrawal, hold + capture and an open hold, a period that
+excludes everything, invalid periods (400), snapshot consistency under
+parallel writes (the test fails without `REPEATABLE READ`), and corruption
+that must be detected and restored: an edited balance, a drifted status and
+version, a hold row closed behind the ledger's back, and an unbalanced entry
+inserted with the trigger bypassed.

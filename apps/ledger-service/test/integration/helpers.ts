@@ -100,6 +100,8 @@ export async function createTestApp(): Promise<TestApp> {
   // way production gets them (file paths in env, ADR 0005).
   const keys = writeTestKeys();
   Object.assign(process.env, keys.env);
+  // The expiry job is driven by hand in tests (HoldExpiryWorker.runOnce).
+  process.env.HOLD_EXPIRY_INTERVAL_MS = '0';
   await resetDatabase();
 
   // Mirrors AppModule, but points TypeORM at the throwaway test database.

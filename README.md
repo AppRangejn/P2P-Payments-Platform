@@ -406,10 +406,16 @@ path as deposits/withdrawals.
 - A parallel capture and release of one hold: exactly one wins, because both
   lock the sender's account. Money is conserved; this is tested over several
   rounds and followed by a reconciliation check.
-- Holds have an expiry (30 s – 1 h). After it, capture is refused. The
-  background job that releases expired holds (gives the available money back
-  automatically) is the next step. Until then an abandoned hold reduces
-  `available` until the saga releases it.
+- Holds have an expiry (30 s – 1 h). After it, capture is refused. A
+  background job (`HoldExpiryWorker`, every `HOLD_EXPIRY_INTERVAL_MS`, default
+  5 s, batches of `HOLD_EXPIRY_BATCH_SIZE`) closes overdue holds with a
+  `HoldExpired` event, which gives the available money back if the saga died.
+  Each hold is closed in its own ledger transaction that re-checks the hold
+  under the account lock, so the job is safe next to capture/release and on
+  several instances at once (the loser sees "already closed" and does
+  nothing). A busy account is skipped and retried by the next run. Tests race
+  the job against capture and release and check that exactly one wins, money
+  is conserved and reconciliation stays clean.
 - Two parallel holds with the same id on different wallets: one gets 201,
   the other 409 `HOLD_ALREADY_EXISTS` (the primary-key race is mapped, not a
   500).

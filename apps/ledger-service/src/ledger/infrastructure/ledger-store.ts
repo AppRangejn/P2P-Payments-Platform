@@ -345,6 +345,28 @@ export class LedgerStore {
     return record;
   }
 
+  /**
+   * Active holds past their deadline, oldest first (uses the partial index
+   * on expires_at). `excludeHoldIds` lets a run step past holds that failed,
+   * so a failing head of the queue cannot hide the younger ones. Unlocked on purpose: the expiry job re-decides each one
+   * under its account lock, so a stale row here costs one no-op at most.
+   */
+  async findExpiredHolds(
+    now: Date,
+    limit: number,
+    excludeHoldIds: string[] = [],
+  ): Promise<Array<{ holdId: string; accountId: string }>> {
+    const rows: Array<{ hold_id: string; account_id: string }> =
+      await this.dataSource.query(
+        `SELECT "hold_id", "account_id" FROM "holds"
+         WHERE "status" = 'active' AND "expires_at" <= $1
+           AND "hold_id" <> ALL($3::uuid[])
+         ORDER BY "expires_at" LIMIT $2`,
+        [now, limit, excludeHoldIds],
+      );
+    return rows.map((r) => ({ holdId: r.hold_id, accountId: r.account_id }));
+  }
+
   // --------------------------------------------------------------- internals
 
   private async readHolds(

@@ -6,6 +6,7 @@ import {
   Currency,
   debit,
   DomainError,
+  expireHold,
   formatMinor,
   payloadAmount,
   placeHold,
@@ -127,6 +128,55 @@ export function decideReleaseHold(
     releaseHold(account, input.holdId, input.reason),
   );
   return { holdId: input.holdId, status: 'released' };
+}
+
+export interface ExpireHoldView {
+  holdId: string;
+  /** What the job did; `status` is the hold's status after the command. */
+  outcome: 'expired' | 'already_closed' | 'not_due';
+  status: HoldStatus;
+}
+
+/**
+ * Background hold-expiry (spec §4.2 holds; the safety net for money held by
+ * a saga that never finished). System command, so no owner check: it only
+ * ever frees money, never moves it.
+ *
+ * The candidate list was read without locks, so everything is re-decided
+ * here under the account lock: a hold that was captured or released
+ * meanwhile, or is not due by the given clock, is a no-op, never an error.
+ * This is what makes a race with capture/release safe: whoever takes the
+ * account lock first wins, and capture refuses a hold past its deadline
+ * (HOLD_EXPIRED) even if this job has not reached it yet.
+ */
+export function decideExpireHold(
+  uow: UnitOfWork,
+  input: { holdId: string; now: Date },
+): ExpireHoldView {
+  const record = uow.holdRecord(input.holdId);
+  if (!record) throw new DomainError('HOLD_NOT_FOUND', 'Hold not found');
+  if (record.status !== 'active') {
+    return {
+      holdId: input.holdId,
+      outcome: 'already_closed',
+      status: record.status,
+    };
+  }
+  const account = uow.require(record.accountId);
+  const open = account.activeHolds.get(input.holdId);
+  if (!open) {
+    // Row says active, stream state has no such hold: the projections
+    // disagree. Never guess with money; fail loudly so it is logged/counted.
+    throw new DomainError(
+      'INVALID_EVENT_SEQUENCE',
+      'Active hold row has no open hold in the account state',
+    );
+  }
+  if (open.expiresAt.getTime() > input.now.getTime()) {
+    return { holdId: input.holdId, outcome: 'not_due', status: 'active' };
+  }
+  uow.append(account.accountId, expireHold(account, input.holdId, input.now));
+  return { holdId: input.holdId, outcome: 'expired', status: 'expired' };
 }
 
 export interface CaptureInput {

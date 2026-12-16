@@ -58,6 +58,18 @@ export class EnvironmentVariables {
   @Max(120000)
   LEDGER_STATEMENT_TIMEOUT_MS: number = 10000;
 
+  /** How often the hold-expiry job runs; 0 turns it off (tests only). */
+  @IsInt()
+  @Min(0)
+  @Max(3600000)
+  HOLD_EXPIRY_INTERVAL_MS: number = 5000;
+
+  /** Max holds closed per batch (one transaction each). */
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  HOLD_EXPIRY_BATCH_SIZE: number = 100;
+
   /** Comma-separated browser origins allowed by CORS; empty = no CORS. */
   @IsString()
   CORS_ORIGINS: string = '';

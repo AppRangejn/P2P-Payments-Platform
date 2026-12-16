@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { DataSource } from 'typeorm';
 import { SERVICE_TOKEN } from '../../src/auth/token-keys';
 import { blockAccount } from '../../src/ledger/domain';
+import { HoldExpiryWorker } from '../../src/ledger/hold-expiry.worker';
 import { LedgerStore } from '../../src/ledger/infrastructure/ledger-store';
 import { generateTestKeyPair } from '../support/keys';
 import {
@@ -508,12 +509,211 @@ describe('Internal ledger API (integration)', () => {
     });
   });
 
+  // ------------------------------------------------------------ expiry job
+
+  describe('hold expiry job', () => {
+    const afterDeadline = () => new Date(Date.now() + 3_600_000);
+    const worker = () => t.app.get(HoldExpiryWorker, { strict: false });
+
+    /** Moves a hold's deadline into the past (the API enforces a 30 s minimum). */
+    async function makeOverdue(holdId: string) {
+      await ds.query(
+        `UPDATE "holds" SET "expires_at" = now() - interval '1 second'
+         WHERE "hold_id" = $1`,
+        [holdId],
+      );
+    }
+
+    it('frees overdue holds, leaves live ones, and the books reconcile', async () => {
+      const owner = await funded(100);
+      const overdue = randomUUID();
+      const live = randomUUID();
+      await hold(owner, '30.00', overdue);
+      await hold(owner, '20.00', live);
+      await makeOverdue(overdue);
+
+      const run = await worker().runOnce();
+      expect(run).toMatchObject({ expired: 1, failed: 0 });
+      expect(await holdStatus(overdue)).toBe('expired');
+      expect(await holdStatus(live)).toBe('active');
+      // Posted balance untouched, only the live 20.00 is still reserved.
+      expect(await wallet(owner)).toMatchObject({
+        balance: '100.00',
+        held: '20.00',
+      });
+      const [{ n }] = await ds.query(
+        `SELECT count(*)::int AS n FROM "events"
+         WHERE "type" = 'HoldExpired' AND "stream_id" = $1`,
+        [owner.walletId],
+      );
+      expect(n).toBe(1);
+      expect(await reconcile(ds)).toEqual([]);
+    });
+
+    it('is idempotent: a second run, even in parallel, changes nothing', async () => {
+      const owner = await funded(50);
+      const holdId = randomUUID();
+      await hold(owner, '10.00', holdId);
+      await makeOverdue(holdId);
+      // Overlapping calls share one run (a === b); a later run finds nothing.
+      await Promise.all([worker().runOnce(), worker().runOnce()]);
+      await worker().runOnce();
+      const [{ n }] = await ds.query(
+        `SELECT count(*)::int AS n FROM "events" WHERE "type" = 'HoldExpired'
+         AND "payload"->>'holdId' = $1`,
+        [holdId],
+      );
+      expect(n).toBe(1);
+      expect(await wallet(owner)).toMatchObject({ held: '0.00' });
+    });
+
+    it('makes the money spendable again and emits one balance update', async () => {
+      const owner = await funded(10);
+      const holdId = randomUUID();
+      await hold(owner, '10.00', holdId);
+      expect((await hold(owner, '1.00')).status).toBe(400); // fully reserved
+      await makeOverdue(holdId);
+      await worker().runOnce();
+      expect((await hold(owner, '10.00')).status).toBe(201);
+      const rows = await ds.query(
+        `SELECT payload FROM "outbox"
+         WHERE payload->>'accountId' = $1 AND payload->'causes' @> '[{"type":"HoldExpired"}]'`,
+        [owner.walletId],
+      );
+      expect(rows).toHaveLength(1);
+    });
+
+    it('refuses capture of an expired hold; release stays a no-op 200', async () => {
+      const alice = await funded(100);
+      const bob = await funded(0);
+      const holdId = randomUUID();
+      await hold(alice, '25.00', holdId);
+      await makeOverdue(holdId);
+      await worker().runOnce();
+      const capture = await call(alice.userId, `/holds/${holdId}/capture`, {
+        toAccountId: bob.walletId,
+      });
+      expect(capture.status).toBe(409);
+      expect(capture.body.error).toBe('HOLD_NOT_ACTIVE');
+      const release = await call(alice.userId, `/holds/${holdId}/release`, {
+        reason: 'saga_timeout',
+      });
+      expect(release.status).toBe(200);
+      expect(release.body.status).toBe('expired');
+      expect(await wallet(bob)).toMatchObject({ balance: '0.00' });
+    });
+
+    it('never closes a captured or released hold', async () => {
+      const alice = await funded(100);
+      const bob = await funded(0);
+      const captured = randomUUID();
+      const released = randomUUID();
+      await hold(alice, '10.00', captured);
+      await hold(alice, '5.00', released);
+      expect(
+        (
+          await call(alice.userId, `/holds/${captured}/capture`, {
+            toAccountId: bob.walletId,
+          })
+        ).status,
+      ).toBe(200);
+      await call(alice.userId, `/holds/${released}/release`, {
+        reason: 'saga_compensation',
+      });
+      // Even a clock far in the future cannot reopen or re-close them.
+      // (Other tests' live holds may expire here; only ours must stay put.)
+      await worker().runOnce(afterDeadline());
+      expect(await holdStatus(captured)).toBe('captured');
+      expect(await holdStatus(released)).toBe('released');
+      expect(await wallet(bob)).toMatchObject({ balance: '10.00' });
+      expect(await reconcile(ds)).toEqual([]);
+    });
+
+    it('lets exactly one of a parallel capture and expiry win, and money is conserved', async () => {
+      // The job runs with a clock past the deadline while the hold is still
+      // live for the capture, so either order is legitimate: whoever takes
+      // the account lock first wins.
+      const winners = { capture: 0, expiry: 0 };
+      for (let round = 0; round < 10; round++) {
+        const alice = await funded(100);
+        const bob = await funded(0);
+        const holdId = randomUUID();
+        await hold(alice, '25.00', holdId);
+        const [capture] = await Promise.all([
+          call(alice.userId, `/holds/${holdId}/capture`, {
+            toAccountId: bob.walletId,
+          }),
+          worker().runOnce(afterDeadline()),
+        ]);
+        const a = await wallet(alice);
+        const b = await wallet(bob);
+        if (capture.status === 200) {
+          winners.capture++;
+          expect(await holdStatus(holdId)).toBe('captured');
+          expect([a.balance, b.balance]).toEqual(['75.00', '25.00']);
+        } else {
+          winners.expiry++;
+          expect(capture.status).toBe(409);
+          expect(capture.body.error).toBe('HOLD_NOT_ACTIVE');
+          expect(await holdStatus(holdId)).toBe('expired');
+          expect([a.balance, b.balance]).toEqual(['100.00', '0.00']);
+        }
+        expect(a.held).toBe('0.00');
+      }
+      expect(winners.capture + winners.expiry).toBe(10);
+      expect(await reconcile(ds)).toEqual([]);
+    });
+
+    it('lets exactly one of a parallel release and expiry win', async () => {
+      for (let round = 0; round < 5; round++) {
+        const owner = await funded(40);
+        const holdId = randomUUID();
+        await hold(owner, '15.00', holdId);
+        const [release] = await Promise.all([
+          call(owner.userId, `/holds/${holdId}/release`, {
+            reason: 'saga_timeout',
+          }),
+          worker().runOnce(afterDeadline()),
+        ]);
+        // Either way the user ends with the money free and one closing event.
+        expect(release.status).toBe(200);
+        expect(['released', 'expired']).toContain(await holdStatus(holdId));
+        expect(await wallet(owner)).toMatchObject({
+          balance: '40.00',
+          held: '0.00',
+        });
+        const [{ n }] = await ds.query(
+          `SELECT count(*)::int AS n FROM "events"
+           WHERE "type" IN ('HoldReleased','HoldExpired') AND "payload"->>'holdId' = $1`,
+          [holdId],
+        );
+        expect(n).toBe(1);
+      }
+      expect(await reconcile(ds)).toEqual([]);
+    });
+
+    it('expires holds in batches larger than one', async () => {
+      const owner = await funded(100);
+      const ids = [randomUUID(), randomUUID(), randomUUID()];
+      for (const id of ids) await hold(owner, '1.00', id);
+      for (const id of ids) await makeOverdue(id);
+      const run = await worker().runOnce();
+      expect(run.expired).toBe(3);
+      expect(await wallet(owner)).toMatchObject({ held: '0.00' });
+    });
+  });
+
   // Fixes from the step-4 money-safety / security reviews.
   describe('review fixes', () => {
     it('rejects a converted credit that does not match the stated rate', async () => {
       const alice = await funded(100);
       const bobUser = await registerUser(t.baseUrl);
-      const bob = await call(subOf(bobUser), '/accounts/resolve', { userId: subOf(bobUser), currency: 'UAH' }, null);
+      const bob = await call(
+        subOf(bobUser),
+        '/accounts/resolve',
+        { userId: subOf(bobUser), currency: 'UAH' },
+        null,
+      );
       const holdId = randomUUID();
       await hold(alice, '50.00', holdId);
       const res = await call(alice.userId, `/holds/${holdId}/capture`, {
@@ -527,15 +727,30 @@ describe('Internal ledger API (integration)', () => {
     });
 
     it.each([
-      ['credit null with fx', { credit: null, fx: { rate: '1', quoteId: randomUUID() } }],
-      ['fx as an empty array', { credit: { amount: '1.00', currency: 'EUR' }, fx: [] }],
-      ['credit as an array', { credit: [{ amount: '1.00', currency: 'EUR' }], fx: { rate: '1', quoteId: randomUUID() } }],
+      [
+        'credit null with fx',
+        { credit: null, fx: { rate: '1', quoteId: randomUUID() } },
+      ],
+      [
+        'fx as an empty array',
+        { credit: { amount: '1.00', currency: 'EUR' }, fx: [] },
+      ],
+      [
+        'credit as an array',
+        {
+          credit: [{ amount: '1.00', currency: 'EUR' }],
+          fx: { rate: '1', quoteId: randomUUID() },
+        },
+      ],
     ])('rejects a capture body with %s (400)', async (_name, extra) => {
       const alice = await funded(100);
       const bob = await funded(0);
       const holdId = randomUUID();
       await hold(alice, '10.00', holdId);
-      const res = await call(alice.userId, `/holds/${holdId}/capture`, { toAccountId: bob.walletId, ...extra });
+      const res = await call(alice.userId, `/holds/${holdId}/capture`, {
+        toAccountId: bob.walletId,
+        ...extra,
+      });
       expect(res.status).toBe(400);
       expect(await holdStatus(holdId)).toBe('active');
     });
@@ -547,7 +762,12 @@ describe('Internal ledger API (integration)', () => {
       ['neither', {}],
     ])('never resolves an arbitrary user (%s → 400)', async (_name, who) => {
       const caller = await funded(0);
-      const res = await call(caller.userId, '/accounts/resolve', { ...who, currency: 'EUR' }, null);
+      const res = await call(
+        caller.userId,
+        '/accounts/resolve',
+        { ...who, currency: 'EUR' },
+        null,
+      );
       expect(res.status).toBe(400);
     });
 
@@ -556,8 +776,18 @@ describe('Internal ledger API (integration)', () => {
       const holdId = randomUUID();
       await hold(owner, '10.00', holdId);
       const key = randomUUID();
-      const first = await call(owner.userId, `/holds/${holdId}/release`, { reason: 'saga_compensation' }, key);
-      const retry = await call(owner.userId, `/holds/${holdId}/release`, { reason: 'saga_timeout' }, key);
+      const first = await call(
+        owner.userId,
+        `/holds/${holdId}/release`,
+        { reason: 'saga_compensation' },
+        key,
+      );
+      const retry = await call(
+        owner.userId,
+        `/holds/${holdId}/release`,
+        { reason: 'saga_timeout' },
+        key,
+      );
       expect(first.status).toBe(200);
       expect(retry.status).toBe(200);
       expect(retry.headers.get('idempotent-replayed')).toBe('true');
@@ -568,9 +798,14 @@ describe('Internal ledger API (integration)', () => {
         const a = await funded(10);
         const b = await funded(10);
         const holdId = randomUUID();
-        const results = await Promise.all([hold(a, '1.00', holdId), hold(b, '1.00', holdId)]);
+        const results = await Promise.all([
+          hold(a, '1.00', holdId),
+          hold(b, '1.00', holdId),
+        ]);
         expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
-        expect(results.find((r) => r.status === 409)?.body.error).toBe('HOLD_ALREADY_EXISTS');
+        expect(results.find((r) => r.status === 409)?.body.error).toBe(
+          'HOLD_ALREADY_EXISTS',
+        );
       }
     });
   });

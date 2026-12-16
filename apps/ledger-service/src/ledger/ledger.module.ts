@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { APP_FILTER } from '@nestjs/core';
+import { HoldExpiryWorker } from './hold-expiry.worker';
 import { DomainExceptionFilter } from './domain-exception.filter';
 import {
   LEDGER_OPTIONS,
@@ -11,6 +12,7 @@ import {
 @Module({
   providers: [
     LedgerStore,
+    HoldExpiryWorker,
     {
       provide: LEDGER_OPTIONS,
       inject: [ConfigService],

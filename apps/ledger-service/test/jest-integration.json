@@ -4,5 +4,6 @@
   "testRegex": "/test/integration/.*\\.int-spec\\.ts$",
   "transform": { "^.+\\.(t|j)s$": "ts-jest" },
   "testTimeout": 30000,
-  "workerThreads": true
+  "workerThreads": true,
+  "forceExit": true
 }

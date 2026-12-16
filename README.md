@@ -501,3 +501,68 @@ a real history (open, deposit, withdraw, hold, capture), isolation between
 wallets, paging without gaps or duplicates (including "limit equals what is
 left" → no phantom next page; a mutation of that comparison fails it),
 validation, and the unreadable-event case.
+
+## Outbox relay: ledger events to Kafka
+
+Implements the publishing half of ADR 0001 (transactional outbox). Code:
+`apps/ledger-service/src/outbox/`.
+
+- **What is published.** Every money command already inserts `BalanceChanged`
+  rows into `outbox` in the same transaction as the events and the projection
+  update. The relay (`OutboxRelayWorker`) is a background job that sends them
+  to Kafka; writers never wait for the broker, and a Kafka outage never fails
+  a transfer, deposit or hold. The service starts and accepts writes with
+  Kafka down; rows just accumulate.
+- **Wire format** (topic `ledger.events.v1`, key = account id): JSON envelope
+  `{eventId, type, schemaVersion, aggregateId, occurredAt, payload}` plus Kafka
+  headers `event-id`, `event-type`, `schema-version` and any stored header such
+  as W3C `traceparent`. Amounts stay minor-unit strings. The mapping is a pure,
+  unit-tested function (`outbox-envelope.ts`).
+- **Delivery guarantee: at-least-once, in order per account.** One batch is one
+  DB transaction: lock, read the oldest unpublished rows, send (awaited, idempotent
+  producer, `acks=all`), set `published_at`, commit. Any failure rolls back, the
+  same rows are sent again after a backoff. The only duplicate window is
+  "broker acked, commit lost"; consumers dedupe by `eventId` (ADR 0001).
+  A failing row is never skipped (skipping loses or reorders events).
+- **One active relay.** The batch transaction takes
+  `pg_try_advisory_xact_lock`; a second instance does nothing that tick. We did
+  not use `SKIP LOCKED` because competing relays could publish a later update of
+  an account before an earlier one. Per account, outbox ids are assigned under
+  the account row lock, so id order equals commit order. Cross-account order is
+  not promised. A crashed relay releases the lock with its connection.
+- **Bounded waits.** The send runs inside the DB transaction, so connect and
+  send are bounded by `OUTBOX_PUBLISH_TIMEOUT_MS` (default 5 s; a Node-level
+  timeout backs up librdkafka's own, and the transaction has a 60 s
+  `idle_in_transaction_session_timeout`). Failures back off exponentially (poll interval
+  up to 30 s, 20% jitter). SIGTERM finishes the in-flight batch and flushes the
+  producer (`enableShutdownHooks` was added to `main.ts` for this).
+- **Config** (`.env.example`): `OUTBOX_RELAY_INTERVAL_MS` (0 = off),
+  `OUTBOX_RELAY_BATCH_SIZE`, `OUTBOX_PUBLISH_TIMEOUT_MS`, `KAFKA_BROKERS`
+  (required while the relay is on), `KAFKA_CLIENT_ID`.
+- **Client.** `@confluentinc/kafka-javascript` as in ADR 0001; verified to load on
+  `node:20-alpine` (the ADR's fallback condition did not trigger). It is
+  `import()`ed lazily, so only the process that relays loads librdkafka. Its
+  install script is approved in `allowScripts`.
+
+Tests: unit (`test/outbox/`: envelope, backoff, worker orchestration with a fake
+store, env validation) and integration. `outbox-relay.int-spec.ts` covers the SQL
+with a fake broker (rollback and resend, id order across batches, a lower id that
+commits later, second instance backs off, lock released after failure).
+`outbox-kafka.int-spec.ts` uses the real broker from compose
+(`docker compose up -d kafka`, `localhost:9094`, override with
+`TEST_KAFKA_BROKERS`): real deposit to envelope, 120 messages of one key in order
+and none twice, unreachable broker leaves rows and recovers, and the module
+running on its timer inside Nest. CI starts compose Kafka for these. The Kafka
+spec leaves a native client handle after the unreachable-broker case, so
+`test/jest-integration.json` has `forceExit`.
+
+Known limits: a row that can never be sent (missing topic, oversized message)
+blocks the queue behind it by design (skipping would reorder or lose events);
+the worker exposes `consecutiveFailures` and logs every failed run, but there is
+no alert or parking table yet. The relay speaks PLAINTEXT only (ADR 0001 allows it
+inside the compose network); SASL/TLS settings are needed before using another
+broker.
+
+Not done (proposed): cleanup of old published rows, an outbox-lag metric/alert
+(oldest unpublished age), consumers (notifications/payments) and their
+`processed_events` dedupe.

@@ -5,6 +5,9 @@ import { AppModule } from './app.module';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  // SIGTERM/SIGINT run onApplicationShutdown: the outbox relay finishes its
+  // in-flight batch and flushes the Kafka producer before the process exits.
+  app.enableShutdownHooks();
   // Unknown fields are rejected, not silently dropped (`forbidNonWhitelisted`).
   app.useGlobalPipes(
     new ValidationPipe({

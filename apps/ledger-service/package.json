@@ -17,6 +17,7 @@
     "test:int": "jest --config test/jest-integration.json --runInBand"
   },
   "dependencies": {
+    "@confluentinc/kafka-javascript": "^1.11.1",
     "@nestjs/common": "^10.3.0",
     "@nestjs/config": "^3.2.0",
     "@nestjs/core": "^10.3.0",
@@ -73,6 +74,7 @@
     ]
   },
   "allowScripts": {
+    "@confluentinc/kafka-javascript@1.11.1": true,
     "bcrypt@5.1.1": true
   }
 }

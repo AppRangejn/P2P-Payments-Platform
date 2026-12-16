@@ -23,6 +23,7 @@ const base = {
   LEDGER_SERVICE_URL: 'http://ledger:3001',
   JWT_ACCESS_PUBLIC_KEY_FILES: 'x',
   SERVICE_TOKEN_PRIVATE_KEY_FILE: 'y',
+  OUTBOX_RELAY_INTERVAL_MS: '0', // relay off: no broker in unit tests
 };
 
 const ok = (body: unknown = {}): LedgerOutcome => ({

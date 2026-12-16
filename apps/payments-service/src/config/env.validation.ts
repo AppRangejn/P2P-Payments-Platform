@@ -8,6 +8,7 @@ import {
   Matches,
   Max,
   Min,
+  ValidateIf,
   validateSync,
 } from 'class-validator';
 
@@ -127,6 +128,39 @@ export class EnvironmentVariables {
   @Min(5)
   @Max(600)
   WORKER_LEASE_SECONDS: number = 30;
+
+  /** How often the outbox relay polls; 0 turns it off (tests, no broker). */
+  @IsInt()
+  @Min(0)
+  @Max(3600000)
+  OUTBOX_RELAY_INTERVAL_MS: number = 1000;
+
+  /** Outbox rows per published batch (one DB transaction each). */
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  OUTBOX_RELAY_BATCH_SIZE: number = 200;
+
+  /**
+   * Max wait for the broker ack of one batch. The relay transaction stays
+   * open meanwhile (idle_in_transaction_session_timeout is 60 s there).
+   */
+  @IsInt()
+  @Min(1000)
+  @Max(30000)
+  OUTBOX_PUBLISH_TIMEOUT_MS: number = 5000;
+
+  /** `host:port[,host:port]`; required only while the relay is enabled. */
+  @ValidateIf((o: EnvironmentVariables) => o.OUTBOX_RELAY_INTERVAL_MS > 0)
+  @Matches(/^[^\s,:]+:[0-9]{1,5}(,[^\s,:]+:[0-9]{1,5})*$/, {
+    message:
+      'KAFKA_BROKERS must be host:port[,host:port] while the relay is on',
+  })
+  KAFKA_BROKERS: string = '';
+
+  @IsString()
+  @IsNotEmpty()
+  KAFKA_CLIENT_ID: string = 'payments-service';
 
   /** Single-transfer cap in minor units of its currency; 0 = no cap. */
   @IsString()

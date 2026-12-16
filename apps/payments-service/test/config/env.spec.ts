@@ -9,6 +9,7 @@ const base = {
   LEDGER_SERVICE_URL: 'http://ledger-service:3001',
   JWT_ACCESS_PUBLIC_KEY_FILES: '/run/keys/public/access.pub',
   SERVICE_TOKEN_PRIVATE_KEY_FILE: '/run/keys/private/service.key',
+  KAFKA_BROKERS: 'kafka:9092',
 };
 
 describe('validateEnv', () => {

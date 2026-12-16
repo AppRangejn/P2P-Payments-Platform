@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from './auth/auth.module';
 import { validateEnv } from './config/env.validation';
 import { postgresOptions } from './database/postgres-options';
+import { OutboxModule } from './outbox/outbox.module';
 import { SagaModule } from './saga/saga.module';
 import { TransfersModule } from './transfers/transfers.module';
 
@@ -27,6 +28,7 @@ import { TransfersModule } from './transfers/transfers.module';
     AuthModule,
     TransfersModule,
     SagaModule,
+    OutboxModule,
   ],
 })
 export class AppModule {}

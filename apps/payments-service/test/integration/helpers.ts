@@ -165,6 +165,8 @@ export async function createTestApp(
               SERVICE_TOKEN_PRIVATE_KEY_FILE:
                 process.env.SERVICE_TOKEN_PRIVATE_KEY_FILE,
               WORKER_ENABLED: 'false',
+              // Tests drive the relay themselves (or not at all).
+              OUTBOX_RELAY_INTERVAL_MS: '0',
               ...options.saga?.env,
             }),
           }),

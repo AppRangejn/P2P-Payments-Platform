@@ -222,6 +222,12 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
     be a 400; it is now replaced by a generated UUID (reviewer rule, see API
     changes). The test asserts the new behaviour for several bad values.
 
+- Payments outbox relay (step 6e): `test/config/env.spec.ts` (`base` gained
+  `KAFKA_BROKERS`) and `test/saga/saga-executor.spec.ts` / the integration
+  harness `test/integration/helpers.ts` (env gained
+  `OUTBOX_RELAY_INTERVAL_MS=0`), because the relay is on by default and then
+  requires `KAFKA_BROKERS`. No assertion changed.
+
 ### Noticed, not part of the planted issues (handled in later work)
 
 - `getOrCreateForUser` can create duplicate wallets for one user and currency
@@ -807,3 +813,38 @@ takeover. Mutation checks: releasing after an unknown capture, or dropping the
 (class-transformer implicit conversion); `UPDATE … RETURNING` through TypeORM
 returns `[rows, count]`.
 
+## Payments service: outbox relay to Kafka (step 6e)
+
+`apps/payments-service/src/outbox/` is the same relay as in ledger (see
+"Outbox relay: ledger events to Kafka" for the full reasoning and ADR 0001,
+amendment "relay in payments-service"). It is copied, not shared, because each
+app is an independent package.
+
+- **Events**: topic `payments.events.v1`, key = transfer id, types
+  `TransferCreated`, `TransferStatusChanged`, `TransferCompleted`,
+  `TransferFailed`. They were already written to `outbox` in the same
+  transaction as every saga transition (6c/6d); 6e only sends them. Amounts are
+  decimal strings; no e-mail or upstream body is on the bus.
+- **Guarantees**: at-least-once, in id order per transfer (outbox rows of one
+  transfer are inserted by transactions serialised through the `version`
+  check), one active relay per database (`pg_try_advisory_xact_lock`), a failing
+  row is never skipped. A Kafka outage does not slow or fail the saga.
+- **Config**: `OUTBOX_RELAY_INTERVAL_MS` (0 = off), `OUTBOX_RELAY_BATCH_SIZE`,
+  `OUTBOX_PUBLISH_TIMEOUT_MS`, `KAFKA_BROKERS` (required while the relay is on),
+  `KAFKA_CLIENT_ID`; compose already waits for `kafka-init`.
+- **Dependency**: `@confluentinc/kafka-javascript` (install script approved in
+  `allowScripts`, as in ledger).
+
+**Tests.** Unit +18 (envelope, worker orchestration, env validation; 227 in
+total). Integration +11 (54 in total): `outbox-relay.int-spec.ts` (real
+Postgres, fake broker: the seven events of a real saga in order with key =
+transfer id and no PII, rollback and resend, order across batches, a lower id
+that commits later, second instance backs off, lock released after failure, the
+saga completes while the relay never runs) and `outbox-kafka.int-spec.ts` (real
+compose Kafka: a real saga reaches a consumer in order with headers, 120
+messages of one key in order and none twice, unreachable broker recovers, the
+module on its timer inside Nest). Mutation check: removing the advisory-lock
+guard turns the "one active relay" test red.
+
+**Not done**: retention of published payments outbox rows, an outbox-lag
+metric, a CI job for payments integration tests (6f), consumers.

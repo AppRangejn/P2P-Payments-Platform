@@ -1,9 +1,11 @@
-import { plainToInstance } from 'class-transformer';
+import { Transform, plainToInstance } from 'class-transformer';
 import {
+  IsBoolean,
   IsInt,
   IsNotEmpty,
   IsString,
   IsUrl,
+  Matches,
   Max,
   Min,
   validateSync,
@@ -59,6 +61,92 @@ export class EnvironmentVariables {
   @Max(3600)
   SAGA_DEADLINE_SECONDS: number = 120;
 
+  /** Hard timeout of one ledger call; a timeout is an UNKNOWN outcome. */
+  @IsInt()
+  @Min(200)
+  @Max(60000)
+  LEDGER_TIMEOUT_MS: number = 5000;
+
+  /** Consecutive transport failures that open the ledger circuit breaker. */
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  LEDGER_BREAKER_THRESHOLD: number = 5;
+
+  /** How long the breaker stays open before one probe call. */
+  @IsInt()
+  @Min(100)
+  @Max(300000)
+  LEDGER_BREAKER_OPEN_MS: number = 10000;
+
+  /** Failed attempts of a step whose outcome is retried before giving up. */
+  @IsInt()
+  @Min(1)
+  @Max(20)
+  SAGA_MAX_ATTEMPTS: number = 5;
+
+  /**
+   * Age after which a still-open saga is "stuck": retries slow down and an
+   * error is logged. Must stay far below ledger's idempotency-key retention
+   * (>= 24 h), after which a retry would no longer replay.
+   */
+  @IsInt()
+  @Min(60)
+  @Max(43200)
+  SAGA_MAX_AGE_SECONDS: number = 3600;
+
+  /** Lifetime of the hold placed in ledger (ledger accepts 30..3600). */
+  @IsInt()
+  @Min(30)
+  @Max(3600)
+  HOLD_EXPIRES_SECONDS: number = 900;
+
+  /** Runs the saga worker in this process (off for API-only instances). */
+  // Implicit conversion would turn the string "false" into true, so read
+  // the raw value instead of the already converted one.
+  @Transform(({ obj }: { obj: Record<string, unknown> }) => {
+    const raw = obj.WORKER_ENABLED;
+    return raw === 'true' ? true : raw === 'false' ? false : raw;
+  })
+  @IsBoolean()
+  WORKER_ENABLED: boolean = true;
+
+  @IsInt()
+  @Min(50)
+  @Max(60000)
+  WORKER_POLL_MS: number = 1000;
+
+  /** Transfers claimed per poll and processed concurrently. */
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  WORKER_BATCH: number = 10;
+
+  /** A claim older than this is considered abandoned (crashed worker). */
+  @IsInt()
+  @Min(5)
+  @Max(600)
+  WORKER_LEASE_SECONDS: number = 30;
+
+  /** Single-transfer cap in minor units of its currency; 0 = no cap. */
+  @IsString()
+  @Matches(/^\d{1,15}$/)
+  RISK_MAX_TRANSFER_MINOR: string = '0';
+
+  /** Comma-separated recipient emails that can never receive transfers. */
+  @IsString()
+  RISK_BLOCKED_RECIPIENTS: string = '';
+
+  /** Static FX table, e.g. "USD/UAH=41.25,UAH/USD=0.0242". */
+  @IsString()
+  FX_RATES: string =
+    'USD/UAH=41.25,UAH/USD=0.0242,USD/EUR=0.92,EUR/USD=1.087,EUR/UAH=44.8,UAH/EUR=0.0223';
+
+  @IsInt()
+  @Min(5)
+  @Max(600)
+  FX_QUOTE_TTL_SECONDS: number = 60;
+
   /** Comma-separated browser origins allowed by CORS; empty = no CORS. */
   @IsString()
   CORS_ORIGINS: string = '';
@@ -91,6 +179,18 @@ export function validateEnv(
       )
       .join('; ');
     throw new Error(`Invalid environment: ${details}`);
+  }
+  // Cross-field rules: the hold must outlive the whole saga (with room for
+  // retries), or capture could meet an already expired hold on a healthy path.
+  if (validated.HOLD_EXPIRES_SECONDS <= 2 * validated.SAGA_DEADLINE_SECONDS) {
+    throw new Error(
+      'Invalid environment: HOLD_EXPIRES_SECONDS must be greater than 2 * SAGA_DEADLINE_SECONDS',
+    );
+  }
+  if (validated.WORKER_LEASE_SECONDS * 1000 <= validated.LEDGER_TIMEOUT_MS) {
+    throw new Error(
+      'Invalid environment: WORKER_LEASE_SECONDS must exceed LEDGER_TIMEOUT_MS',
+    );
   }
   return validated;
 }

@@ -99,10 +99,9 @@ export function publicStatus(input: {
 }): PublicStatus {
   if (input.state === 'COMPLETED') return 'completed';
   if (input.state === 'FAILED') return 'failed';
-  if (
-    input.attempts > 0 &&
-    input.nextAttemptAt.getTime() > input.now.getTime()
-  ) {
+  // Waiting for a later attempt: after a failed try (attempts > 0) or because
+  // the circuit breaker is open (no request was sent, attempts stays 0).
+  if (input.nextAttemptAt.getTime() > input.now.getTime()) {
     return 'retry_pending';
   }
   return input.state === 'COMPENSATING' ? 'compensating' : 'processing';

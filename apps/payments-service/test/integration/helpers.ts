@@ -11,6 +11,8 @@ import { DataSource } from 'typeorm';
 import { keyId } from '../../src/auth/keys';
 import { ACCESS_TOKEN } from '../../src/auth/token-keys';
 import { postgresOptions } from '../../src/database/postgres-options';
+import { validateEnv } from '../../src/config/env.validation';
+import { SagaModule } from '../../src/saga/saga.module';
 import { TransfersModule } from '../../src/transfers/transfers.module';
 
 /**
@@ -102,7 +104,14 @@ export interface TestApp {
   close(): Promise<void>;
 }
 
-export async function createTestApp(): Promise<TestApp> {
+export interface TestAppOptions {
+  /** Wires the saga (worker, executor, ledger client) to this ledger URL. */
+  saga?: { ledgerUrl: string; env?: Record<string, string> };
+}
+
+export async function createTestApp(
+  options: TestAppOptions = {},
+): Promise<TestApp> {
   const access = pair();
   const service = pair();
   const dir = mkdtempSync(join(tmpdir(), 'payments-keys-'));
@@ -140,10 +149,29 @@ export async function createTestApp(): Promise<TestApp> {
       ConfigModule.forRoot({
         isGlobal: true,
         ignoreEnvFile: true,
-        // Defaults normally come from validateEnv; keep the test explicit.
-        load: [() => ({ SAGA_DEADLINE_SECONDS: 120 })],
+        // Same validation and defaults as production; the worker is driven
+        // by the tests (tick), not by a timer, unless a test turns it on.
+        load: [
+          () => ({
+            ...validateEnv({
+              DATABASE_HOST: db.host,
+              DATABASE_USER: db.user,
+              DATABASE_PASSWORD: db.password,
+              DATABASE_NAME: db.database,
+              LEDGER_SERVICE_URL:
+                options.saga?.ledgerUrl ?? 'http://127.0.0.1:1',
+              JWT_ACCESS_PUBLIC_KEY_FILES:
+                process.env.JWT_ACCESS_PUBLIC_KEY_FILES,
+              SERVICE_TOKEN_PRIVATE_KEY_FILE:
+                process.env.SERVICE_TOKEN_PRIVATE_KEY_FILE,
+              WORKER_ENABLED: 'false',
+              ...options.saga?.env,
+            }),
+          }),
+        ],
       }),
       TransfersModule,
+      ...(options.saga ? [SagaModule] : []),
     ],
   })
   class TestAppModule {}

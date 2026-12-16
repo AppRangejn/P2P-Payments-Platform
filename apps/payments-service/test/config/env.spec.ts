@@ -39,4 +39,42 @@ describe('validateEnv', () => {
       expect((e as Error).message).not.toContain('hunter2-secret');
     }
   });
+
+  it('parses WORKER_ENABLED as a real boolean ("false" must not become true)', () => {
+    expect(
+      validateEnv({ ...base, WORKER_ENABLED: 'false' }).WORKER_ENABLED,
+    ).toBe(false);
+    expect(
+      validateEnv({ ...base, WORKER_ENABLED: 'true' }).WORKER_ENABLED,
+    ).toBe(true);
+    expect(() => validateEnv({ ...base, WORKER_ENABLED: 'yes' })).toThrow(
+      /WORKER_ENABLED/,
+    );
+  });
+
+  it('requires the hold to outlive twice the saga deadline', () => {
+    expect(() =>
+      validateEnv({
+        ...base,
+        SAGA_DEADLINE_SECONDS: '600',
+        HOLD_EXPIRES_SECONDS: '900',
+      }),
+    ).toThrow(/HOLD_EXPIRES_SECONDS/);
+  });
+
+  it('keeps the worker lease longer than one ledger call', () => {
+    expect(() =>
+      validateEnv({
+        ...base,
+        WORKER_LEASE_SECONDS: '5',
+        LEDGER_TIMEOUT_MS: '9000',
+      }),
+    ).toThrow(/WORKER_LEASE_SECONDS/);
+  });
+
+  it('caps SAGA_MAX_AGE well below ledger idempotency-key retention', () => {
+    expect(() =>
+      validateEnv({ ...base, SAGA_MAX_AGE_SECONDS: '86400' }),
+    ).toThrow(/SAGA_MAX_AGE_SECONDS/);
+  });
 });

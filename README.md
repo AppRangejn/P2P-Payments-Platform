@@ -739,5 +739,71 @@ self-transfer is not rejected yet (RESOLVED step). Whether an email is
 registered can be inferred from `recipient_unavailable`; the per-user rate
 limit narrows that.
 
-**Not yet:** rate limit on `POST /transfers` (6f), saga execution (6d), outbox
-relay to Kafka (6e).
+**Not yet:** rate limit on `POST /transfers` (6f), outbox relay to Kafka (6e).
+
+## Payments service: saga execution (step 6d)
+
+A background worker now drives every transfer to a terminal state
+(`COMPLETED` / `FAILED`) by calling ledger's internal API. Pure decisions live
+in `saga/saga-decisions.ts`; `saga/saga-executor.ts` runs one step and persists
+the result.
+
+**Rules that keep money safe**
+- The state is written *before* the side effect (`HOLDING` before the hold
+  request, `CAPTURING` before capture), so after a crash the row says what may
+  already exist in ledger.
+- An unknown outcome (timeout, network, 5xx, 401/403, 429, a 409 without a
+  domain code = "busy") is never a failure. Capture is retried forever with the
+  same key and body and is never followed by a release; ledger either replays
+  the stored success or answers a final refusal once the hold has expired.
+- `HOLD_ALREADY_CAPTURED` on capture *or* release means the money moved:
+  `COMPLETED`. A capture refused with a definite code releases the hold first,
+  then `FAILED`.
+- Retries are byte-identical: hold id = transfer id, keys
+  `transfer:<id>:hold|capture|release`, and the hold lifetime, quote and
+  recipient account are read from stored columns (the hold lifetime is fixed
+  at `RESOLVED → HOLDING`, migration `1766102400000-hold-expiry`).
+- Claim: one statement with `FOR UPDATE SKIP LOCKED` and a lease; no HTTP call
+  inside a DB transaction. Result: `UPDATE … WHERE version = $n`; a worker that
+  lost the race drops its result. Transition + `transfer_steps` row + outbox
+  event are one transaction.
+- Circuit breaker (5 consecutive transport failures, 10 s open, one probe):
+  while open nothing is sent, `attempts` does not grow, status is
+  `retry_pending`. Domain rejections count as "ledger is alive".
+- Risk (single-transfer cap, case-insensitive recipient blocklist) and FX
+  (static table, ledger's rounding rule, 60 s quote, credit must be > 0 and fit
+  a bigint) are config-driven. Daily limit is not implemented.
+
+**Changed behaviour of existing code:** `publicStatus` reports `retry_pending`
+whenever the next attempt is in the future (also with 0 attempts, i.e. breaker
+open). The existing test was extended, not changed.
+
+**What is missing / accepted gaps**
+- Ledger unreachable longer than `SAGA_MAX_AGE_SECONDS` leaves the saga
+  non-terminal: retries slow to 5 min and `saga_stuck` is logged. Nothing is
+  guessed.
+- If a hold request is still running in ledger when compensation asks to
+  release it, release answers `HOLD_NOT_FOUND` and the saga ends `FAILED`; the
+  hold then commits and stays until ledger's expiry job (default 15 min)
+  releases it. Funds are locked, not lost.
+- `RISK_MAX_TRANSFER_MINOR=0` means no cap (fail-open default); set it in
+  production.
+- `traceparent` is not stored on the transfer, so saga events carry only the
+  correlation id.
+- Foreign `fromWalletId` ends `FAILED` (ledger rejects it through `act.sub`);
+  proven in the cross-service e2e (6g), not with the fake ledger.
+
+**Tests.** Unit 209 in payments-service (ledger client against a real local HTTP
+server, executor with a scripted ledger: one test per compensation row, FX
+vectors mirroring ledger). Integration 43 (+23): real Postgres, a stateful
+idempotent fake ledger with fault injection (connection dropped before/after
+applying, stalled answer, 500, busy 409): exactly one hold/capture under lost
+answers, capture failing past the attempt budget, crash between effect and
+persist, stale-row race, 20 transfers over three parallel workers, lease
+takeover. Mutation checks: releasing after an unknown capture, or dropping the
+`version` check, turn tests red.
+
+**Found while testing:** `WORKER_ENABLED=false` was parsed as `true`
+(class-transformer implicit conversion); `UPDATE … RETURNING` through TypeORM
+returns `[rows, count]`.
+

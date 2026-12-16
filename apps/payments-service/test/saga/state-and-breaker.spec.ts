@@ -68,6 +68,11 @@ describe('transfer state machine', () => {
         nextAttemptAt: future,
       }),
     ).toBe('retry_pending');
+    // Breaker open: no request was sent (attempts stays 0) but the saga is
+    // visibly waiting for a retry.
+    expect(
+      publicStatus({ ...base, state: 'HOLDING', nextAttemptAt: future }),
+    ).toBe('retry_pending');
     expect(publicStatus({ ...base, state: 'COMPENSATING' })).toBe(
       'compensating',
     );

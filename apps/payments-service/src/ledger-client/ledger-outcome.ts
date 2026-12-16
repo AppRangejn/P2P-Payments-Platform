@@ -22,7 +22,7 @@ export type TransientReason =
 export type LedgerOutcome =
   | { kind: 'ok'; status: number; body: unknown }
   | { kind: 'rejected'; status: number; code: string }
-  | { kind: 'transient'; reason: TransientReason };
+  | { kind: 'transient'; reason: TransientReason; retryInMs?: number };
 
 /**
  * Ledger domain codes are UPPER_SNAKE_CASE (`HOLD_EXPIRED`). Nest's own
@@ -71,6 +71,12 @@ export const breakerOpen: LedgerOutcome = {
   kind: 'transient',
   reason: 'breaker_open',
 };
+/** Breaker refusal that also says when the next probe is allowed. */
+export const breakerOpenFor = (retryInMs: number): LedgerOutcome => ({
+  kind: 'transient',
+  reason: 'breaker_open',
+  retryInMs,
+});
 
 /** Only these prove ledger is unhealthy; the breaker ignores the rest. */
 export function isTransportFailure(outcome: LedgerOutcome): boolean {

@@ -63,3 +63,39 @@ export function formatMinor(minor: bigint, currency: Currency): string {
   const fraction = digits.slice(digits.length - exponent);
   return `${negative ? '-' : ''}${integer}${exponent > 0 ? `.${fraction}` : ''}`;
 }
+
+// FX rate: positive decimal, "units of the target currency per one unit of
+// the source currency", at most 12 fraction digits (same grammar as ledger).
+const RATE = /^(0|[1-9]\d{0,11})(?:\.(\d{1,12}))?$/;
+
+export function isValidRate(rate: string): boolean {
+  const m = RATE.exec(rate);
+  return m !== null && BigInt(m[1] + (m[2] ?? '')) > 0n;
+}
+
+/**
+ * Converts minor units of `from` into minor units of `to` at `rate`.
+ * Exact rational arithmetic in bigint, then ONE rounding step: half up to the
+ * target minor unit. This MUST stay identical to ledger's `convertMinor`:
+ * ledger recomputes the credit and answers FX_AMOUNT_MISMATCH on any drift
+ * (shared vectors in test/money guard it).
+ */
+export function convertMinor(
+  amountMinor: bigint,
+  from: Currency,
+  to: Currency,
+  rate: string,
+): bigint {
+  const match = RATE.exec(rate);
+  if (!match || !isValidRate(rate)) {
+    throw new InvalidAmountError('FX rate must be a positive decimal string');
+  }
+  if (amountMinor <= 0n)
+    throw new InvalidAmountError('Amount must be positive');
+  const fraction = match[2] ?? '';
+  const rateUnits = BigInt(match[1] + fraction);
+  const numerator =
+    amountMinor * rateUnits * 10n ** BigInt(currencyExponent(to));
+  const denominator = 10n ** BigInt(fraction.length + currencyExponent(from));
+  return (2n * numerator + denominator) / (2n * denominator); // half up
+}

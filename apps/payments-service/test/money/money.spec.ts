@@ -1,5 +1,7 @@
 import {
   InvalidAmountError,
+  convertMinor,
+  isValidRate,
   MAX_OPERATION_MINOR,
   formatMinor,
   parseAmount,
@@ -57,5 +59,45 @@ describe('money: decimal string <-> bigint minor units (mirrors ledger)', () => 
 
   it('keeps bigint precision beyond Number.MAX_SAFE_INTEGER', () => {
     expect(formatMinor(9007199254740993n, 'USD')).toBe('90071992547409.93');
+  });
+});
+
+// Same vectors as ledger-service/test/ledger/money.spec.ts (FX conversion).
+// Ledger recomputes the credit with its own copy of this rule and refuses a
+// different number (FX_AMOUNT_MISMATCH), so a drift here would fail every
+// cross-currency transfer at capture.
+describe('money: FX conversion (mirrors ledger: half up, one rounding step)', () => {
+  it.each([
+    [5000n, 'USD', 'UAH', '41.25', 206250n],
+    [1n, 'USD', 'UAH', '0.5', 1n],
+    [1n, 'USD', 'UAH', '0.49', 0n],
+    [10000n, 'UAH', 'EUR', '0.0215', 215n],
+    [333n, 'EUR', 'USD', '1.085', 361n],
+    [
+      MAX_OPERATION_MINOR,
+      'USD',
+      'UAH',
+      '999999999999.999999999999',
+      10n ** 23n,
+    ],
+  ] as const)('%p %s -> %s at %s = %p', (amount, from, to, rate, expected) => {
+    expect(convertMinor(amount, from, to, rate)).toBe(expected);
+  });
+
+  it.each([
+    '0',
+    '0.000',
+    '-1',
+    '1e3',
+    '1.',
+    '.5',
+    '01.2',
+    '1.1234567890123',
+    '',
+  ])('rejects the rate %p', (rate) => {
+    expect(isValidRate(rate)).toBe(false);
+    expect(() => convertMinor(100n, 'USD', 'UAH', rate)).toThrow(
+      InvalidAmountError,
+    );
   });
 });

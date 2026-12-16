@@ -227,6 +227,13 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
   harness `test/integration/helpers.ts` (env gained
   `OUTBOX_RELAY_INTERVAL_MS=0`), because the relay is on by default and then
   requires `KAFKA_BROKERS`. No assertion changed.
+- Payments rate limit and retention (step 6f): `test/config/env.spec.ts`
+  (`base` gained `REDIS_HOST`; the "refuses to start without X" loop skips it,
+  because Redis is only required while limits are on),
+  `test/saga/saga-executor.spec.ts` (env gained `RATE_LIMIT_ENABLED=false`) and
+  `test/integration/helpers.ts` (env gained `RATE_LIMIT_ENABLED`,
+  `RETENTION_INTERVAL_MS=0`, Redis settings; new `rateLimit` / `redisPort`
+  options). No assertion changed.
 
 ### Noticed, not part of the planted issues (handled in later work)
 
@@ -846,5 +853,58 @@ messages of one key in order and none twice, unreachable broker recovers, the
 module on its timer inside Nest). Mutation check: removing the advisory-lock
 guard turns the "one active relay" test red.
 
-**Not done**: retention of published payments outbox rows, an outbox-lag
-metric, a CI job for payments integration tests (6f), consumers.
+**Not done**: an outbox-lag metric, consumers (retention and the CI job came in
+6f, below).
+
+## Payments service: rate limit, retention, CI (step 6f)
+
+**Rate limit on `POST /transfers`** (spec §4.3, ADR 0006 amendment). Same design
+as ledger's (`@nestjs/throttler`, own Redis storage with one atomic Lua call,
+fail open), copied because apps are independent packages, trimmed to one
+throttler:
+
+- **20 creates per minute per user** (verified token subject), 429 +
+  `Retry-After-user` beyond that. The guard sits on the method, after the
+  class-level `JwtAuthGuard`: a bad token is 401 and spends nobody's budget. It
+  also bounds recipient-email probing (the "email enumeration" follow-up from
+  6c).
+- A 429 happens before the handler: no `transfers` row, no outbox event
+  (tested). A replay with the same `Idempotency-Key` **does** spend budget (the
+  guard cannot know it is a replay); a client that gets 429 retries later with
+  the **same** key, which stays safe.
+- `GET /transfers/:id` is not limited (status polling; it only reads own rows,
+  404 otherwise). No per-address limit: behind the BFF all calls share its
+  address, so that limit belongs to the BFF.
+- Redis keys are prefixed `rl:payments:` (ledger shares the Redis and its tests
+  clear `rl:*`). Fail open when Redis is down, `RATE_LIMIT_ENABLED=false` is
+  refused with `NODE_ENV=production` (the Dockerfile sets it).
+- Config: `RATE_LIMIT_ENABLED`, `REDIS_HOST`, `REDIS_PORT`; `REDIS_PASSWORD` comes
+  from compose (root `.env`). **Cleanup:** `.env.example` had a `REDIS_URL` with
+  the dev password in it; nothing read it, so it is removed.
+
+**Retention of published outbox rows.** `src/retention/` deletes rows with
+`published_at` older than `OUTBOX_RETENTION_HOURS` (168) in batches
+(`RETENTION_BATCH_SIZE`, at most 50 per run, `FOR UPDATE SKIP LOCKED`, every
+`RETENTION_INTERVAL_MS`, 0 = off). Unpublished rows are never touched, so the
+relay and the purge work on disjoint sets. Unlike ledger there is no
+idempotency-key purge: payments keeps the key in `transfers`
+(`owner_id, idempotency_key`), which is the record itself and is never deleted
+(tested: a key still replays after a purge). New migration adds the partial
+index `ix_outbox_published`.
+
+**Compose and CI.** Compose passes `REDIS_PASSWORD` to payments-service (it
+already waited for Redis and Kafka). New CI job `payments-integration`
+(Postgres service `payments_test`, `docker compose up -d --wait kafka redis`,
+`npm run test:int`), the twin of ledger's. `docker compose build
+payments-service` was run locally and succeeds (librdkafka prebuild on alpine).
+
+**Tests.** Unit +16 (policy, guard order, storage fail-open, env rules,
+retention orchestration; 243 in total). Integration +13 (67 in total):
+`rate-limit.int-spec.ts` (21st create is 429 and other users are unaffected, a
+429 leaves zero rows, 40 parallel creates give exactly 20 accepted, replay
+spends budget, bad tokens spend none, polling unlimited, only `rl:payments:`
+keys), `rate-limit-failopen.int-spec.ts` (Redis on a dead port: 25 creates all
+202) and `retention.int-spec.ts` (cutoff, unpublished kept, batches, concurrent
+runs delete each row once, transfers untouched, index exists). Mutation check:
+removing `@UseGuards(ThrottlerGuard)` turns the guard-order unit test and five
+integration tests red.

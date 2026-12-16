@@ -5,6 +5,7 @@ import { AuthModule } from './auth/auth.module';
 import { validateEnv } from './config/env.validation';
 import { postgresOptions } from './database/postgres-options';
 import { OutboxModule } from './outbox/outbox.module';
+import { RetentionModule } from './retention/retention.module';
 import { SagaModule } from './saga/saga.module';
 import { TransfersModule } from './transfers/transfers.module';
 
@@ -29,6 +30,7 @@ import { TransfersModule } from './transfers/transfers.module';
     TransfersModule,
     SagaModule,
     OutboxModule,
+    RetentionModule,
   ],
 })
 export class AppModule {}

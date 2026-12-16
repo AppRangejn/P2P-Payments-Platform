@@ -12,10 +12,12 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import { Response } from 'express';
 import { AuthUser } from '../auth/jwt.strategy';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { parseCorrelationId, parseIdempotencyKey } from '../common/idempotency';
+import { RATE_LIMITS, RateLimit } from '../rate-limit/rate-limit.policy';
 import { CreateTransferDto } from './dto/create-transfer.dto';
 import { TransfersService } from './transfers.service';
 
@@ -37,7 +39,11 @@ export class TransfersController {
    * same key and body returns the same transfer (`Idempotent-Replayed: true`),
    * the same key with another body is 422.
    */
+  // Method guard runs after the class-level JwtAuthGuard: a bad token is 401
+  // and spends nobody's budget (ADR 0006). Status polling is not limited.
   @Post()
+  @UseGuards(ThrottlerGuard)
+  @RateLimit(RATE_LIMITS.createTransfer)
   @HttpCode(202)
   async create(
     @Request() req: AuthenticatedRequest,

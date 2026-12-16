@@ -104,7 +104,20 @@ export interface TestApp {
   close(): Promise<void>;
 }
 
+const redis = {
+  host: process.env.TEST_REDIS_HOST ?? '127.0.0.1',
+  port: Number(process.env.TEST_REDIS_PORT ?? 6379),
+  // Compose default; override with TEST_REDIS_PASSWORD if the root .env does.
+  password: process.env.TEST_REDIS_PASSWORD ?? 'dev-redis-password',
+};
+
 export interface TestAppOptions {
+  /**
+   * Turns the real Redis-backed limits on (only the rate-limit spec does).
+   * `redisPort` points them at a dead port to test the fail-open policy.
+   */
+  rateLimit?: boolean;
+  redisPort?: number;
   /** Wires the saga (worker, executor, ledger client) to this ledger URL. */
   saga?: { ledgerUrl: string; env?: Record<string, string> };
 }
@@ -167,6 +180,11 @@ export async function createTestApp(
               WORKER_ENABLED: 'false',
               // Tests drive the relay themselves (or not at all).
               OUTBOX_RELAY_INTERVAL_MS: '0',
+              RETENTION_INTERVAL_MS: '0',
+              RATE_LIMIT_ENABLED: options.rateLimit ? 'true' : 'false',
+              REDIS_HOST: redis.host,
+              REDIS_PORT: String(options.redisPort ?? redis.port),
+              REDIS_PASSWORD: redis.password,
               ...options.saga?.env,
             }),
           }),

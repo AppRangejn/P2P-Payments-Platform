@@ -1,6 +1,7 @@
 import { Transform, plainToInstance } from 'class-transformer';
 import {
   IsBoolean,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsString,
@@ -181,6 +182,49 @@ export class EnvironmentVariables {
   @Max(600)
   FX_QUOTE_TTL_SECONDS: number = 60;
 
+  /** How often the retention cleanup runs; 0 turns it off (tests only). */
+  @IsInt()
+  @Min(0)
+  @Max(86400000)
+  RETENTION_INTERVAL_MS: number = 3600000;
+
+  /** How long already-published outbox rows are kept (debugging / replay aid). */
+  @IsInt()
+  @Min(1)
+  @Max(8760)
+  OUTBOX_RETENTION_HOURS: number = 168;
+
+  /** Rows deleted per statement by the retention job. */
+  @IsInt()
+  @Min(1)
+  @Max(10000)
+  RETENTION_BATCH_SIZE: number = 1000;
+
+  /**
+   * Rate limits (ADR 0006). A string, not a boolean: with implicit conversion
+   * the text "false" would become `true`. Turn off only for tests/local runs.
+   */
+  @IsIn(['true', 'false'])
+  RATE_LIMIT_ENABLED: string = 'true';
+
+  /** Redis for the shared rate-limit counters; required while limits are on. */
+  @ValidateIf((o: EnvironmentVariables) => o.RATE_LIMIT_ENABLED === 'true')
+  @IsString()
+  @IsNotEmpty()
+  REDIS_HOST: string = '';
+
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  REDIS_PORT: number = 6379;
+
+  /**
+   * Never in `.env.example` (compose loads it: it would be a published
+   * secret). Compose passes it from the root `.env` instead.
+   */
+  @IsString()
+  REDIS_PASSWORD: string = '';
+
   /** Comma-separated browser origins allowed by CORS; empty = no CORS. */
   @IsString()
   CORS_ORIGINS: string = '';
@@ -213,6 +257,16 @@ export function validateEnv(
       )
       .join('; ');
     throw new Error(`Invalid environment: ${details}`);
+  }
+  // Limits are a security control: they may be switched off for tests and
+  // local runs, never in a production image (Dockerfile sets NODE_ENV).
+  if (
+    String(config.NODE_ENV) === 'production' &&
+    validated.RATE_LIMIT_ENABLED === 'false'
+  ) {
+    throw new Error(
+      'Invalid environment: RATE_LIMIT_ENABLED=false is not allowed in production',
+    );
   }
   // Cross-field rules: the hold must outlive the whole saga (with room for
   // retries), or capture could meet an already expired hold on a healthy path.

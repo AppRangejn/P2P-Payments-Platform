@@ -80,3 +80,41 @@ jobs:
         working-directory: .
         run: docker compose up -d --wait kafka redis
       - run: npm run test:int
+
+  payments-integration:
+    name: payments-service integration tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: payments
+          POSTGRES_PASSWORD: payments
+          POSTGRES_DB: payments_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U payments -d payments_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    defaults:
+      run:
+        working-directory: apps/payments-service
+    env:
+      # The helper defaults to the compose payments-db port (5434).
+      TEST_DATABASE_HOST: 127.0.0.1
+      TEST_DATABASE_PORT: 5432
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: apps/payments-service/package-lock.json
+      - run: npm ci
+      # Outbox relay tests need a real broker (host listener localhost:9094;
+      # the tests create their own topics) and the rate-limit tests the
+      # compose Redis (127.0.0.1:6379, dev password).
+      - name: Start Kafka and Redis
+        working-directory: .
+        run: docker compose up -d --wait kafka redis
+      - run: npm run test:int

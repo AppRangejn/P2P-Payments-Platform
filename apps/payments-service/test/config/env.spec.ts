@@ -10,6 +10,7 @@ const base = {
   JWT_ACCESS_PUBLIC_KEY_FILES: '/run/keys/public/access.pub',
   SERVICE_TOKEN_PRIVATE_KEY_FILE: '/run/keys/private/service.key',
   KAFKA_BROKERS: 'kafka:9092',
+  REDIS_HOST: 'redis',
 };
 
 describe('validateEnv', () => {
@@ -20,11 +21,14 @@ describe('validateEnv', () => {
     expect(env.CORS_ORIGINS).toBe('');
   });
 
-  it.each(Object.keys(base))('refuses to start without %s', (key) => {
-    const config: Record<string, unknown> = { ...base };
-    delete config[key];
-    expect(() => validateEnv(config)).toThrow(/Invalid environment/);
-  });
+  it.each(Object.keys(base).filter((k) => k !== 'REDIS_HOST'))(
+    'refuses to start without %s',
+    (key) => {
+      const config: Record<string, unknown> = { ...base };
+      delete config[key];
+      expect(() => validateEnv(config)).toThrow(/Invalid environment/);
+    },
+  );
 
   it('rejects a malformed ledger URL', () => {
     expect(() =>
@@ -77,5 +81,48 @@ describe('validateEnv', () => {
     expect(() =>
       validateEnv({ ...base, SAGA_MAX_AGE_SECONDS: '86400' }),
     ).toThrow(/SAGA_MAX_AGE_SECONDS/);
+  });
+});
+
+describe('validateEnv: rate limits and retention', () => {
+  const noRedis = { ...base, REDIS_HOST: undefined };
+
+  it('requires a Redis host while limits are on (the default)', () => {
+    expect(() => validateEnv({ ...noRedis })).toThrow(/REDIS_HOST/);
+    expect(() => validateEnv({ ...base })).not.toThrow();
+  });
+
+  it('does not need Redis when limits are explicitly off', () => {
+    expect(() =>
+      validateEnv({ ...noRedis, RATE_LIMIT_ENABLED: 'false' }),
+    ).not.toThrow();
+  });
+
+  it('refuses to switch limits off in production', () => {
+    expect(() =>
+      validateEnv({
+        ...base,
+        NODE_ENV: 'production',
+        RATE_LIMIT_ENABLED: 'false',
+      }),
+    ).toThrow(/not allowed in production/);
+    expect(() =>
+      validateEnv({ ...base, NODE_ENV: 'production' }),
+    ).not.toThrow();
+  });
+
+  it('rejects anything but "true"/"false" (no accidental "off")', () => {
+    expect(() => validateEnv({ ...base, RATE_LIMIT_ENABLED: '0' })).toThrow(
+      /RATE_LIMIT_ENABLED/,
+    );
+  });
+
+  it('has sane retention defaults and bounds', () => {
+    const env = validateEnv({ ...base });
+    expect(env.OUTBOX_RETENTION_HOURS).toBe(168);
+    expect(env.RETENTION_BATCH_SIZE).toBe(1000);
+    expect(() => validateEnv({ ...base, OUTBOX_RETENTION_HOURS: 0 })).toThrow(
+      /OUTBOX_RETENTION_HOURS/,
+    );
   });
 });

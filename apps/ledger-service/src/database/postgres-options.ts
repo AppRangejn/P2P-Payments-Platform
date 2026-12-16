@@ -24,6 +24,9 @@ export function postgresOptions(db: DbSettings): PostgresConnectionOptions {
     // Schema is owned by migrations only (the starter used `synchronize`).
     synchronize: false,
     migrationsRun: false,
+    // A `null`/`undefined` where-value must be an error, not "no condition"
+    // (which would turn findOne({ email: undefined }) into "any user").
+    invalidWhereValuesBehavior: { null: 'throw', undefined: 'throw' },
     extra: { max: db.poolMax },
   };
 }

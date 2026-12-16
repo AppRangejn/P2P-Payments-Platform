@@ -5,6 +5,8 @@ import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { AuthService } from '../src/auth/auth.service';
 import { User } from '../src/auth/entities/user.entity';
+import { TOKEN_KEYS } from '../src/auth/token-keys';
+import { testKeyMaterial } from './support/keys';
 
 describe('AuthService', () => {
   let service: AuthService;
@@ -22,12 +24,12 @@ describe('AuthService', () => {
         AuthService,
         { provide: getRepositoryToken(User), useValue: usersRepo },
         JwtService,
+        // Keys are injected (ADR 0005) instead of read from env fallbacks.
+        { provide: TOKEN_KEYS, useValue: testKeyMaterial() },
       ],
     }).compile();
 
     service = moduleRef.get(AuthService);
-    process.env.JWT_ACCESS_SECRET = 'test-access';
-    process.env.JWT_REFRESH_SECRET = 'test-refresh';
   });
 
   it('registers a new user and returns a token pair', async () => {

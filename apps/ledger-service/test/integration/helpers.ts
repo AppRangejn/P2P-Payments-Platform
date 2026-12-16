@@ -7,9 +7,11 @@ import { DataSource } from 'typeorm';
 import { AuthModule } from '../../src/auth/auth.module';
 import { User } from '../../src/auth/entities/user.entity';
 import { WalletsModule } from '../../src/wallets/wallets.module';
+import { InternalModule } from '../../src/internal/internal.module';
 import { Wallet } from '../../src/wallets/entities/wallet.entity';
 import { postgresOptions } from '../../src/database/postgres-options';
 import { migrations } from '../../src/migrations';
+import { TestKeys, writeTestKeys } from '../support/keys';
 
 /**
  * Integration-test harness: the real ledger HTTP stack (controllers, guards,
@@ -89,31 +91,36 @@ export async function resetDatabase(upTo = migrations.length): Promise<void> {
 export interface TestApp {
   app: INestApplication;
   baseUrl: string;
+  /** Keys of this app instance, e.g. to sign service tokens in tests. */
+  keys: TestKeys;
 }
 
 export async function createTestApp(): Promise<TestApp> {
-  // Secrets are read by the auth module at construction / signing time.
-  process.env.JWT_ACCESS_SECRET = 'int-test-access';
-  process.env.JWT_REFRESH_SECRET = 'int-test-refresh';
+  // Fresh ES256 keys per test file, written to a temp dir and passed the same
+  // way production gets them (file paths in env, ADR 0005).
+  const keys = writeTestKeys();
+  Object.assign(process.env, keys.env);
   await resetDatabase();
 
   // Mirrors AppModule, but points TypeORM at the throwaway test database.
   @Module({
     imports: [
+      // Same connection options as the app (src/database/postgres-options).
       TypeOrmModule.forRoot({
-        type: 'postgres',
-        host: db.host,
-        port: db.port,
-        username: db.user,
-        password: db.password,
-        database: db.database,
+        ...postgresOptions({
+          host: db.host,
+          port: db.port,
+          username: db.user,
+          password: db.password,
+          database: db.database,
+          poolMax: 20,
+        }),
         entities: [User, Wallet],
-        synchronize: false,
-        extra: { max: 20 },
       }),
       ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }),
       AuthModule,
       WalletsModule,
+      InternalModule,
     ],
   })
   class TestAppModule {}
@@ -131,7 +138,7 @@ export async function createTestApp(): Promise<TestApp> {
     }),
   );
   await app.listen(0, '127.0.0.1');
-  return { app, baseUrl: await app.getUrl() };
+  return { app, baseUrl: await app.getUrl(), keys };
 }
 
 export interface ApiResponse {

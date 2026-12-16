@@ -68,7 +68,8 @@
     "workerThreads": true,
     "testPathIgnorePatterns": [
       "/node_modules/",
-      "/test/integration/"
+      "/test/integration/",
+      "/test/support/"
     ]
   },
   "allowScripts": {

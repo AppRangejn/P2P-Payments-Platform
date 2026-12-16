@@ -3,6 +3,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from './auth/auth.module';
 import { WalletsModule } from './wallets/wallets.module';
+import { InternalModule } from './internal/internal.module';
 import { User } from './auth/entities/user.entity';
 import { Wallet } from './wallets/entities/wallet.entity';
 import { validateEnv } from './config/env.validation';
@@ -28,6 +29,7 @@ import { postgresOptions } from './database/postgres-options';
     }),
     AuthModule,
     WalletsModule,
+    InternalModule,
   ],
 })
 export class AppModule {}

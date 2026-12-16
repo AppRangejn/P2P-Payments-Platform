@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { DataSource } from 'typeorm';
 import {
   api,
@@ -6,6 +7,8 @@ import {
   registerUser,
   TestApp,
 } from './helpers';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
  * Public wallet contract after the event-sourcing refactor: amounts are
@@ -96,35 +99,58 @@ describe('Wallet API contract (integration)', () => {
   it('stores the correlation id in the metadata of every event of the command', async () => {
     const token = await registerUser(t.baseUrl);
     const walletId = await createWallet(t.baseUrl, token);
+    const correlationId = randomUUID();
     const res = await api(
       t.baseUrl,
       'POST',
       `/wallets/${walletId}/deposit`,
       token,
       { amount: '3.00' },
-      { 'X-Correlation-Id': 'flow-42' },
+      { 'X-Correlation-Id': correlationId },
     );
     expect(res.status).toBe(201);
-    const rows: Array<{ type: string; correlation: string }> = await ds.query(
+    expect(res.headers.get('x-correlation-id')).toBe(correlationId);
+    const rows = await correlationsOfLastDeposit(walletId);
+    expect(rows).toHaveLength(2); // wallet credit + external debit
+    expect(rows.every((r) => r.correlation === correlationId)).toBe(true);
+  });
+
+  // Reviewer rule: the header is diagnostic, so a non-UUID value is replaced
+  // by a generated UUID (never stored, never a 400 that blocks the payment).
+  it.each(['flow-42', '<script>', 'a'.repeat(500), ''])(
+    'replaces a non-UUID correlation id %p with a generated UUID',
+    async (value) => {
+      const token = await registerUser(t.baseUrl);
+      const walletId = await createWallet(t.baseUrl, token);
+      const res = await api(
+        t.baseUrl,
+        'POST',
+        `/wallets/${walletId}/deposit`,
+        token,
+        { amount: '3.00' },
+        { 'X-Correlation-Id': value },
+      );
+      expect(res.status).toBe(201);
+      const echoed = res.headers.get('x-correlation-id');
+      expect(echoed).toMatch(UUID);
+      expect(echoed).not.toBe(value);
+      const rows = await correlationsOfLastDeposit(walletId);
+      expect(rows.map((r) => r.correlation)).toEqual([echoed, echoed]);
+    },
+  );
+
+  async function correlationsOfLastDeposit(
+    walletId: string,
+  ): Promise<Array<{ type: string; correlation: string }>> {
+    return ds.query(
       `SELECT type, metadata->>'correlationId' AS correlation FROM events
        WHERE payload->>'entryId' = (
          SELECT payload->>'entryId' FROM events
-         WHERE stream_id = $1 AND type = 'MoneyDeposited')`,
+         WHERE stream_id = $1 AND type = 'MoneyDeposited'
+         ORDER BY stream_version DESC LIMIT 1)`,
       [walletId],
     );
-    expect(rows).toHaveLength(2); // wallet credit + external debit
-    expect(rows.every((r) => r.correlation === 'flow-42')).toBe(true);
-
-    const bad = await api(
-      t.baseUrl,
-      'POST',
-      `/wallets/${walletId}/deposit`,
-      token,
-      { amount: '3.00' },
-      { 'X-Correlation-Id': '<script>' },
-    );
-    expect(bad.status).toBe(400);
-  });
+  }
 
   it('rejects an unsupported currency', async () => {
     const token = await registerUser(t.baseUrl);

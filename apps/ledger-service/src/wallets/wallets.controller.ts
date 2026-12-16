@@ -12,7 +12,7 @@ import {
 } from '@nestjs/common';
 import { Response } from 'express';
 import { parseCorrelationId, parseIdempotencyKey } from '../ledger/idempotency';
-import { CommandResult } from '../ledger/infrastructure/ledger-store';
+import { reply } from '../ledger/http-reply';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { WalletsService } from './wallets.service';
 import { DepositDto } from './dto/deposit.dto';
@@ -64,6 +64,7 @@ export class WalletsController {
       idempotencyKey: parseIdempotencyKey(idempotencyKey),
       correlationId: parseCorrelationId(correlationId),
     };
+    res.setHeader('X-Correlation-Id', options.correlationId);
     return reply(res, await this.wallets.deposit(id, req.user.userId, dto.amount, options));
   }
 
@@ -80,12 +81,7 @@ export class WalletsController {
       idempotencyKey: parseIdempotencyKey(idempotencyKey),
       correlationId: parseCorrelationId(correlationId),
     };
+    res.setHeader('X-Correlation-Id', options.correlationId);
     return reply(res, await this.wallets.withdraw(id, req.user.userId, dto.amount, options));
   }
-}
-
-function reply(res: Response, result: CommandResult): unknown {
-  res.status(result.status);
-  if (result.replayed) res.setHeader('Idempotent-Replayed', 'true');
-  return result.body;
 }

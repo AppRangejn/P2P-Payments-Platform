@@ -96,3 +96,35 @@ export function parseMinor(value: string): bigint {
   }
   return BigInt(value);
 }
+
+// FX rate: positive decimal, "how many units of the target currency per one
+// unit of the source currency", at most 12 fraction digits.
+const RATE = /^(0|[1-9]\d{0,11})(?:\.(\d{1,12}))?$/;
+
+/**
+ * Converts minor units of `from` into minor units of `to` at `rate`.
+ *
+ * Exact rational arithmetic in bigint, then ONE rounding step: half up to
+ * the target's minor unit. This is the single documented FX rounding rule;
+ * the payments side must price with the same rule, and the ledger rejects a
+ * credit that does not match it.
+ */
+export function convertMinor(
+  amountMinor: bigint,
+  from: Currency,
+  to: Currency,
+  rate: string,
+): bigint {
+  const match = RATE.exec(rate);
+  if (!match) throw invalid('FX rate must be a positive decimal string');
+  const fraction = match[2] ?? '';
+  const rateUnits = BigInt(match[1] + fraction);
+  if (rateUnits === 0n) throw invalid('FX rate must be positive');
+  if (amountMinor <= 0n) throw invalid('Amount must be positive');
+  // target_minor = amount_minor / 10^e_from * rate * 10^e_to
+  const numerator =
+    amountMinor * rateUnits * 10n ** BigInt(currencyExponent(to));
+  const denominator =
+    10n ** BigInt(fraction.length + currencyExponent(from));
+  return (2n * numerator + denominator) / (2n * denominator); // half up
+}

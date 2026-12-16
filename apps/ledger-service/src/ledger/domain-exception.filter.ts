@@ -23,12 +23,22 @@ const STATUS: Partial<Record<DomainErrorCode, number>> = {
   INVALID_ACCOUNT_KIND: HttpStatus.BAD_REQUEST,
   INVALID_HOLD_EXPIRY: HttpStatus.BAD_REQUEST,
   INSUFFICIENT_FUNDS: HttpStatus.BAD_REQUEST,
+  SAME_ACCOUNT: HttpStatus.BAD_REQUEST,
+  // Unknown and "not yours" look the same (no enumeration).
+  ACCOUNT_NOT_FOUND: HttpStatus.NOT_FOUND,
+  HOLD_NOT_FOUND: HttpStatus.NOT_FOUND,
   BALANCE_LIMIT_EXCEEDED: HttpStatus.UNPROCESSABLE_ENTITY,
+  FX_AMOUNT_MISMATCH: HttpStatus.UNPROCESSABLE_ENTITY,
   CURRENCY_MISMATCH: HttpStatus.CONFLICT,
   ACCOUNT_BLOCKED: HttpStatus.CONFLICT,
   ACCOUNT_NOT_BLOCKED: HttpStatus.CONFLICT,
   HOLD_NOT_ACTIVE: HttpStatus.CONFLICT,
   HOLD_NOT_EXPIRED: HttpStatus.CONFLICT,
+  HOLD_ALREADY_EXISTS: HttpStatus.CONFLICT,
+  // Terminal for the saga (like HOLD_NOT_ACTIVE): release, then Failed.
+  HOLD_EXPIRED: HttpStatus.CONFLICT,
+  // Never a no-op for release: the money left, nothing was given back.
+  HOLD_ALREADY_CAPTURED: HttpStatus.CONFLICT,
 };
 
 /**

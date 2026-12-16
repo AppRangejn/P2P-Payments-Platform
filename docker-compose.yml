@@ -147,13 +147,40 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # One-shot: creates missing ES256 key pairs in the auth-keys volume (ADR 0005).
+  # Same base image as the apps, node:crypto only, no network needed.
+  auth-keys-init:
+    image: node:20-alpine
+    command: ['node', '/scripts/auth-keys-init.mjs']
+    volumes:
+      - ./scripts/auth-keys-init.mjs:/scripts/auth-keys-init.mjs:ro
+      - auth-keys:/keys
+    network_mode: none
+    restart: 'no'
+
   # ------------------------------------------------------------------ services
   ledger-service:
     build: ./apps/ledger-service
     env_file: ./apps/ledger-service/.env.example
     environment:
       DATABASE_HOST: ledger-db
+    # Only its own private key + the public keys (volume subpaths, read-only).
+    volumes:
+      - type: volume
+        source: auth-keys
+        target: /run/keys/private
+        read_only: true
+        volume:
+          subpath: ledger
+      - type: volume
+        source: auth-keys
+        target: /run/keys/public
+        read_only: true
+        volume:
+          subpath: public
     depends_on:
+      auth-keys-init:
+        condition: service_completed_successfully
       ledger-db:
         condition: service_healthy
       kafka-init:
@@ -166,7 +193,22 @@ services:
   payments-service:
     build: ./apps/payments-service
     env_file: ./apps/payments-service/.env.example
+    volumes:
+      - type: volume
+        source: auth-keys
+        target: /run/keys/private
+        read_only: true
+        volume:
+          subpath: payments
+      - type: volume
+        source: auth-keys
+        target: /run/keys/public
+        read_only: true
+        volume:
+          subpath: public
     depends_on:
+      auth-keys-init:
+        condition: service_completed_successfully
       payments-db:
         condition: service_healthy
       redis:
@@ -214,6 +256,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  auth-keys:
   ledger-db-data:
   payments-db-data:
   notifications-db-data:

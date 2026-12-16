@@ -33,6 +33,13 @@ docker-compose up --build
 кожному сервісі, підніміть Postgres окремо, `npm install && npm run start:dev`
 у потрібному сервісі.
 
+> Since the auth key change (see "Auth keys and service-to-service trust"),
+> ledger-service needs ES256 key files. With Docker they are created by the
+> `auth-keys-init` service. Without Docker, run
+> `KEYS_DIR=.keys node scripts/auth-keys-init.mjs` once and point
+> `JWT_ACCESS_PRIVATE_KEY_FILE`, `SERVICE_TOKEN_PUBLIC_KEY_FILES` and
+> `JWT_REFRESH_SECRET_FILE` at the files in `.keys/` (git-ignored).
+
 ## Тести
 
 ```bash
@@ -160,6 +167,17 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
   - Jest runs with `workerThreads: true`: with child processes a failing
     `bigint` assertion was reported as "Do not know how to serialize a BigInt"
     instead of a diff.
+- Auth keys (ES256):
+  - `test/auth.service.spec.ts`: the test module now provides the key material
+    (`TOKEN_KEYS`) instead of setting `JWT_*_SECRET` env vars, because the
+    service no longer reads secrets from `process.env` with fallbacks. The
+    three tests and their assertions are unchanged.
+  - The integration harness generates fresh ES256 keys per test file into a
+    temp dir and passes their paths through env, as production does.
+  - `test/support/` (shared test helpers) is excluded from unit test discovery.
+  - `wallets-api` "correlation id" test: a non-UUID `X-Correlation-Id` used to
+    be a 400; it is now replaced by a generated UUID (reviewer rule, see API
+    changes). The test asserts the new behaviour for several bad values.
 
 ### Noticed, not part of the planted issues (handled in later work)
 
@@ -173,10 +191,10 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
   only for origins listed in `CORS_ORIGINS` (none by default: the frontend
   calls the API server-side).
 - Hardcoded JWT secret fallbacks (`?? 'change-me-…'`) in the auth module.
-- `JwtStrategy.validate` does not reject a token without `sub`. Tokens issued
-  by the service always carry it, so this only matters together with a forged
-  token (see the previous point). Owner checks rely on `req.user.userId`, so
-  the strategy should reject such tokens; planned with the auth key changes.
+  **Fixed with the auth key change:** keys and the refresh secret come from
+  validated config only; the service refuses to start without them.
+- `JwtStrategy.validate` does not reject a token without `sub`. **Fixed:**
+  tokens without `sub` or `exp` are rejected (test: `auth-tokens.int-spec.ts`).
 
 ## Ledger: event sourcing (refactor of the starter's naive balance)
 
@@ -187,7 +205,8 @@ append-only event log and derives balances from it (spec §3.3.1, §4.2).
 
 | Starter piece | Now |
 |---|---|
-| Auth module, users table, JWT | unchanged |
+| Auth module, users table | register/login/refresh flow unchanged |
+| HS256 JWT with secret fallbacks | ES256 access tokens, separate refresh secret, no fallbacks (see "Auth keys") |
 | `WalletsController` routes and guards | unchanged routes; `Idempotency-Key` header added |
 | `WalletsService` read-modify-write of `balance` | decisions on the event-sourced account, one DB transaction per command |
 | `wallets` table | migrated to event streams, then renamed `wallets_legacy` (kept for audit, never written) |
@@ -250,7 +269,110 @@ request path: the `account_balances` row is the snapshot.
   `INSUFFICIENT_FUNDS`) are stored and replayed too: the same key always gives
   the same result, even if the balance changed in between; a new attempt needs
   a new key. Malformed requests (400 from validation) are not stored.
-- Optional `X-Correlation-Id` header (same format as the key, otherwise
-  generated): stored in the metadata of every event of the command.
+- Optional `X-Correlation-Id` header: accepted only as a UUID; any other value
+  (or none) is replaced by a generated UUID instead of failing the request,
+  because the id is stored in event metadata and logs forever. The effective
+  id is echoed in the `X-Correlation-Id` response header.
+- Access tokens are now ES256 with `iss`/`aud`; tokens issued before this
+  change are rejected (users log in again). Refresh tokens carry their own
+  `aud` and a `jti`; old refresh tokens are rejected as well.
 - Errors carry a stable `error` code (`INSUFFICIENT_FUNDS` stays a 400 as in
   the starter); a busy wallet is 409.
+
+## Auth keys and service-to-service trust
+
+**Problem.** The starter signed access tokens with one HS256 secret (with a
+hardcoded fallback). Every service that verifies such a token could also mint
+one for any user, so the secret would have to be copied to payments,
+notifications and the BFF. The transfer saga also calls the ledger from
+background workers, long after the user's 15-minute token may have expired.
+
+**Decision.**
+
+| Token | Signed by | Algorithm | Accepted where |
+|---|---|---|---|
+| Access | ledger | ES256 (P-256), `kid` header | public API of every service (`iss=ledger-service`, `aud=p2p-api`) |
+| Refresh | ledger | HS256 with its own secret (generated file, `JWT_REFRESH_SECRET_FILE`) | only `POST /auth/refresh` (`aud=ledger-refresh`, unique `jti`) |
+| Service | payments | ES256 with payments' own key | only ledger `/internal/v1/*` (`iss=payments-service`, `aud=ledger-internal`, `act.sub` = user, lifetime ≤ 300 s) |
+
+- Other services verify access tokens with the **public key only**; nobody
+  but ledger can mint them.
+- Every verifier pins algorithm, issuer and audience, and requires `sub` and
+  `exp`. That blocks `alg: none`, the HS256-signed-with-the-public-key
+  confusion, and using one token kind as another. Each case has a test
+  (`test/integration/auth-tokens.int-spec.ts`, `test/auth/*.spec.ts`).
+- Why ES256: the JWT libraries already in the project support it (EdDSA is
+  not supported by them). Tokens are short and signing is fast. RS256 would
+  also work, at a larger size.
+- Rotation: `kid` is the RFC 7638 key thumbprint, and verifiers accept a list
+  of public keys (`JWT_ACCESS_PUBLIC_KEY_FILES`).
+- Keys are files, not env vars, so they do not show up in `docker inspect`.
+  - The one-shot `auth-keys-init` service creates missing keys in the
+    `auth-keys` volume.
+  - Each service mounts only its own private key directory plus the public
+    keys (volume subpaths, read-only, Compose ≥ 2.30).
+  - The refresh-token secret is generated the same way (48 random bytes) and
+    read from a file. No secret value lives in `.env.example`, because
+    compose runs with that file and a published example secret would let
+    anyone sign refresh tokens.
+  - Startup checks the curve and the key pair, refuses the same public key
+    for access and service tokens, and fails fast without printing key
+    material.
+- Trade-off: payments can act for any user on the internal API. This is what
+  the orchestrator needs. The limits (see also the FX check below):
+  - service tokens are short-lived and bound to the ledger audience;
+  - ledger still checks that `act.sub` owns the wallet or hold;
+  - the BFF never routes `/internal`.
+- With more time:
+  - Vault/KMS-managed keys;
+  - JWKS endpoints;
+  - mTLS between services;
+  - a `jti` replay cache;
+  - refresh-token reuse detection.
+- Rate limiting of login/refresh/register is planned in the BFF (Redis
+  throttler).
+
+## Internal ledger API (used by the transfer saga)
+
+Service token required. Every money command requires an `Idempotency-Key`:
+the saga retries on timeouts, and a retry must get the stored outcome, not a
+second effect. Each command is one ledger transaction, with the same write
+path as deposits/withdrawals.
+
+| Route | What it does |
+|---|---|
+| `POST /internal/v1/accounts/resolve` | Finds the user's wallet in a currency by `userId` or `email`, creating it on first need. Unknown user → 404. |
+| `POST /internal/v1/holds` | Reserves money on a wallet owned by `act.sub`. Available drops, the posted balance stays. Foreign wallet → 404, not enough money → 400. |
+| `POST /internal/v1/holds/:id/release` | Compensation. Gives the money back. An already released or expired hold → 200 with its final status (a retry can never get stuck). The `reason` is not part of the idempotency hash, so a retry with the same key replays even if the reason differs. A captured hold → **409 `HOLD_ALREADY_CAPTURED`**: the saga must never believe money came back when it did not. |
+| `POST /internal/v1/holds/:id/capture` | Settles the hold as a transfer in **one journal entry**: sender −a, recipient +a. Cross-currency: sender −a A, `fx:A` +a A, `fx:B` −b B, recipient +b B, so each currency sums to zero. A blocked recipient → 409, the hold stays active and the saga releases it. A released or expired hold → 409 `HOLD_NOT_ACTIVE`; a hold past its `expiresAt` → 409 `HOLD_EXPIRED`, even if the expiry job has not closed it yet. Both are terminal for the saga, which then releases. `HOLD_ALREADY_CAPTURED` on capture (a retry with a lost key) means the money **did** move: the saga marks the transfer completed and never compensates. |
+
+- Ownership is checked by ledger under the account lock, for the user named
+  in the service token. Payments cannot move another user's money by passing
+  someone else's wallet id.
+- **FX:** pricing lives in payments (spec bonus `fx-service` later), and
+  ledger does not choose the rate.
+  - It does check that the credited amount equals the held amount converted
+    at the stated rate, with **one rounding rule: exact rational arithmetic
+    in `bigint`, then half up to the target's minor unit**
+    (`convertMinor`). A mismatch → 422 `FX_AMOUNT_MISMATCH`.
+  - Without that check, a unit or rate bug in payments would mint money in
+    the target currency that no zero-sum check can see (the `fx` account
+    would just go negative).
+  - The rate and quote id are stored in the event metadata for audit.
+  - Remaining trust: a compromised payments could state a false rate. Only
+    the FX service (or signed quotes) closes that.
+- A parallel capture and release of one hold: exactly one wins, because both
+  lock the sender's account. Money is conserved; this is tested over several
+  rounds and followed by a reconciliation check.
+- Holds have an expiry (30 s – 1 h). After it, capture is refused. The
+  background job that releases expired holds (gives the available money back
+  automatically) is the next step. Until then an abandoned hold reduces
+  `available` until the saga releases it.
+- Two parallel holds with the same id on different wallets: one gets 201,
+  the other 409 `HOLD_ALREADY_EXISTS` (the primary-key race is mapped, not a
+  500).
+- Inputs are validated even from a trusted caller: `null` and arrays in
+  optional fields are rejected (400), and TypeORM is configured to throw on a
+  `null`/`undefined` where-value instead of silently dropping the condition
+  (that drop would turn "find this user" into "find any user").
+

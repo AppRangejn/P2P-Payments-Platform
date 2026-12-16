@@ -29,7 +29,11 @@ import {
   SystemAccountKind,
   systemAccountCode,
 } from '../application/system-accounts';
-import { UnitOfWork } from '../application/unit-of-work';
+import {
+  HoldRecord,
+  HoldStatus,
+  UnitOfWork,
+} from '../application/unit-of-work';
 import { balanceChanged, OutboxMessage } from '../integration-events';
 
 export const LEDGER_OPTIONS = Symbol('LEDGER_OPTIONS');
@@ -44,9 +48,13 @@ export interface LedgerOptions {
 /** Who caused the events; stored in event metadata (audit trail). */
 export interface EventMetadata {
   actor: { type: 'user' | 'service' | 'system'; id: string };
+  /** User a service acted for (service token `act.sub`). */
+  onBehalfOf?: string;
   idempotencyKey?: string;
   correlationId?: string;
   causationId?: string;
+  /** Audit of a converted transfer: rate and quote as priced by payments. */
+  fx?: { rate: string; quoteId: string };
 }
 
 /** JSON-safe response of a command; stored for idempotent replays. */
@@ -63,6 +71,11 @@ export interface CommandResult extends CommandResponse {
 export interface LedgerCommand {
   /** Accounts the command reads or writes; locked in ascending id order. */
   lock: string[];
+  /**
+   * Hold ids whose stored record (any status) the decision needs; read after
+   * the account locks, see UnitOfWork.holdRecord.
+   */
+  holds?: string[];
   idempotency?: { scope: string; key: string; requestHash: string };
   metadata: EventMetadata;
   /** Pure decision step: append events to the unit, return the response. */
@@ -279,7 +292,11 @@ export class LedgerStore {
         }
       }
 
-      const uow = new UnitOfWork(await this.lockAccounts(m, command.lock));
+      const states = await this.lockAccounts(m, command.lock);
+      const uow = new UnitOfWork(
+        states,
+        command.holds?.length ? await this.readHolds(m, command.holds) : [],
+      );
       let response: CommandResponse;
       try {
         response = command.decide(uow);
@@ -319,7 +336,36 @@ export class LedgerStore {
     });
   }
 
+  /**
+   * Unlocked pre-read of a hold, only to learn which account to lock. The
+   * account of a hold never changes; its status is re-read under the lock.
+   */
+  async findHold(holdId: string): Promise<HoldRecord | undefined> {
+    const [record] = await this.readHolds(this.dataSource.manager, [holdId]);
+    return record;
+  }
+
   // --------------------------------------------------------------- internals
+
+  private async readHolds(
+    m: EntityManager,
+    holdIds: string[],
+  ): Promise<HoldRecord[]> {
+    const rows: Array<{
+      hold_id: string;
+      account_id: string;
+      status: HoldStatus;
+    }> = await m.query(
+      `SELECT "hold_id", "account_id", "status" FROM "holds"
+       WHERE "hold_id" = ANY($1::uuid[])`,
+      [holdIds],
+    );
+    return rows.map((r) => ({
+      holdId: r.hold_id,
+      accountId: r.account_id,
+      status: r.status,
+    }));
+  }
 
   private async lockAccounts(
     m: EntityManager,
@@ -561,6 +607,11 @@ export class LedgerStore {
       case PG.uniqueViolation:
         if (driver.constraint === 'uq_events_stream_version') {
           return new ConflictException('Concurrent update, retry the request');
+        }
+        // Two parallel holds with one id on different accounts: the loser
+        // gets the same answer a later duplicate would get.
+        if (driver.constraint === 'holds_pkey') {
+          return new DomainError('HOLD_ALREADY_EXISTS', 'Hold id is already used');
         }
         break;
       case PG.foreignKeyViolation:

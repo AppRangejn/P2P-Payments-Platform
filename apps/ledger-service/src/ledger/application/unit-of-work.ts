@@ -27,6 +27,15 @@ export interface TouchedAccount {
   expectedVersion: number;
 }
 
+export type HoldStatus = 'active' | 'released' | 'expired' | 'captured';
+
+/** A hold as stored, in any status (closed holds are not in account state). */
+export interface HoldRecord {
+  holdId: string;
+  accountId: string;
+  status: HoldStatus;
+}
+
 /**
  * In-memory unit of work of one ledger command (one DB transaction).
  *
@@ -41,8 +50,18 @@ export class UnitOfWork {
   private readonly states = new Map<string, AccountState>();
   private readonly loadedVersions = new Map<string, number>();
   readonly appended: AppendedEvent[] = [];
+  private readonly holdRecords = new Map<string, HoldRecord>();
 
-  constructor(states: Iterable<AccountState>) {
+  /**
+   * @param holds records of the holds the command asked for, read after the
+   *   account locks were taken (hold rows change only under their account's
+   *   lock, so they are consistent with `states`).
+   */
+  constructor(
+    states: Iterable<AccountState>,
+    holds: Iterable<HoldRecord> = [],
+  ) {
+    for (const hold of holds) this.holdRecords.set(hold.holdId, hold);
     for (const state of states) {
       this.states.set(state.accountId, state);
       this.loadedVersions.set(state.accountId, state.version);
@@ -52,6 +71,11 @@ export class UnitOfWork {
   /** Current state of a locked account, or undefined if it was not found. */
   get(accountId: string): AccountState | undefined {
     return this.states.get(accountId);
+  }
+
+  /** Stored record of a hold the command declared, in any status. */
+  holdRecord(holdId: string): HoldRecord | undefined {
+    return this.holdRecords.get(holdId);
   }
 
   require(accountId: string): AccountState {

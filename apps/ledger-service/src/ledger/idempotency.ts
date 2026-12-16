@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 
 /**
  * `Idempotency-Key` handling at the API edge (spec §4.2, §4.3).
@@ -25,14 +25,22 @@ export function parseIdempotencyKey(raw: unknown): string | undefined {
   return parseHeaderToken('Idempotency-Key', raw);
 }
 
+/** RFC 4122 / 9562 UUID, any version, canonical 8-4-4-4-12 form. */
+const UUID_FORMAT =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
- * `X-Correlation-Id` ties every event of one business flow together (stored
- * in event metadata, which can never be changed later). Same strict format
- * as keys: it ends up in logs and messages. Until tracing (traceparent) is
- * wired in, a missing id is generated per command.
+ * `X-Correlation-Id` ties every event of one business flow together and is
+ * stored in event metadata forever, then copied into logs and messages. Only a
+ * UUID is accepted as is. Anything else (missing, too long, markup, log
+ * injection attempts) is replaced by a fresh UUID instead of failing the
+ * request: the header is diagnostic, so a bad value must not block a payment.
+ * The effective id is echoed in the response header.
  */
-export function parseCorrelationId(raw: unknown): string | undefined {
-  return parseHeaderToken('X-Correlation-Id', raw);
+export function parseCorrelationId(raw: unknown): string {
+  return typeof raw === 'string' && UUID_FORMAT.test(raw)
+    ? raw.toLowerCase()
+    : randomUUID();
 }
 
 /** Hash of the operation and its inputs exactly as received. */

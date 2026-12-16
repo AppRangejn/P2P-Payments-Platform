@@ -16,6 +16,9 @@ coverage/
 junit.xml
 reports/
 
+# Local auth keys (scripts/auth-keys-init.mjs with KEYS_DIR=.keys)
+.keys/
+
 # Env files (only .env.example is committed)
 .env
 .env.*

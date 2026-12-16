@@ -1,4 +1,5 @@
 import {
+  convertMinor,
   DomainError,
   formatMinor,
   MAX_OPERATION_MINOR,
@@ -66,4 +67,25 @@ describe('money: decimal string <-> bigint minor units', () => {
     expect(() => parseMinor('')).toThrow(DomainError);
     expect(() => parseMinor('1'.repeat(20))).toThrow(DomainError);
   });
+});
+
+describe('money: FX conversion (one rounding rule: half up to the minor unit)', () => {
+  it.each([
+    // amount (minor), from, to, rate, expected (minor)
+    [5000n, 'USD', 'UAH', '41.25', 206250n], // exact
+    [1n, 'USD', 'UAH', '0.5', 1n], // 0.005 UAH -> rounds half up
+    [1n, 'USD', 'UAH', '0.49', 0n], // 0.0049 -> rounds down
+    [10000n, 'UAH', 'EUR', '0.0215', 215n],
+    [333n, 'EUR', 'USD', '1.085', 361n], // 3.33 * 1.085 = 3.61305
+    [MAX_OPERATION_MINOR, 'USD', 'UAH', '999999999999.999999999999', 10n ** 23n], // bigint: no overflow,
+  ] as const)('%p %s -> %s at %s = %p', (amount, from, to, rate, expected) => {
+    expect(convertMinor(amount, from, to, rate)).toBe(expected);
+  });
+
+  it.each(['0', '0.000', '-1', '1e3', '1.', '.5', '01.2', '1.1234567890123', ''])(
+    'rejects the rate %p',
+    (rate) => {
+      expect(() => convertMinor(100n, 'USD', 'UAH', rate)).toThrow(DomainError);
+    },
+  );
 });

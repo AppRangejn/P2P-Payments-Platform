@@ -234,6 +234,9 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
   `test/integration/helpers.ts` (env gained `RATE_LIMIT_ENABLED`,
   `RETENTION_INTERVAL_MS=0`, Redis settings; new `rateLimit` / `redisPort`
   options). No assertion changed.
+- Payments e2e (step 6g): `test/integration/helpers.ts` gained an optional
+  `keys` option (key material shared with a real ledger). Default behaviour
+  and all assertions are unchanged.
 
 ### Noticed, not part of the planted issues (handled in later work)
 
@@ -908,3 +911,54 @@ keys), `rate-limit-failopen.int-spec.ts` (Redis on a dead port: 25 creates all
 runs delete each row once, transfers untouched, index exists). Mutation check:
 removing `@UseGuards(ThrottlerGuard)` turns the guard-order unit test and five
 integration tests red.
+
+## Payments service: end-to-end tests with the real ledger (step 6g)
+
+`test/integration/e2e-real-ledger.int-spec.ts` runs payments (real HTTP stack,
+saga, worker, own Postgres) against the **real ledger-service**: its compiled
+build is started as a child process by `test/integration/real-ledger.ts` on a
+free port, with its own throwaway database `ledger_test` (compose ledger-db,
+127.0.0.1:5433). Nothing in the money path is faked: users and wallets are
+created through ledger's public API, tokens are issued by ledger and verified
+by payments, service tokens are signed by payments and trusted by ledger (fresh
+ES256 pairs per run, ADR 0005), and every assertion reads balances or the
+admin reconciliation report **from ledger**. Reasoning and trade-offs:
+ADR 0007 (fake ledger stays for fault injection, real ledger for contract).
+
+| Scenario | What is asserted |
+|---|---|
+| Same-currency transfer | sender 100.00 → 70.00, recipient 30.00, no hold left, reconciliation consistent |
+| USD → EUR (rate 0.92) | recipient's EUR wallet is created on first need and credited 27.60, status shows the credit |
+| Someone else's `fromWalletId` | transfer ends `FAILED` / `source_wallet_unavailable`, victim's balance and available untouched, **no hold row** on the victim's account |
+| Status of another user's transfer | 403/404 |
+| Insufficient funds | `FAILED`, nothing reserved or moved |
+| Deadline passes after the hold (compensation) | available drops to 40.00 while held, then the hold is `released` in ledger and available is back to 100.00 |
+| Ledger killed (SIGKILL) between hold and capture | saga stays non-terminal, after restart it completes, exactly one debit (70.00), recipient 30.00 |
+| Capture committed in ledger, answer lost | the saga replays the same key: `COMPLETED`, one debit (70.00), recipient 30.00 |
+| 12 parallel POSTs, one `Idempotency-Key` | one `transfers` row, all 202 with the same id, one debit |
+| 10 concurrent transfers of 30.00 from 100.00 | exactly 3 `COMPLETED`, 7 `FAILED`; sender 10.00, recipient 90.00, no overdraft; ~160-210 ms end to end on a laptop |
+
+Every scenario ends with `GET /admin/v1/reconciliation` → `consistent`,
+`zeroSum.ok` and `rebuild.ok` (global zero-sum and a rebuild of every balance
+from the event log), except the pure status-visibility test.
+
+**Findings while writing it (documented, no code change needed):**
+
+- The saga deadline is enforced before the hold and at the confirm step; once
+  in `CAPTURING` it is deliberately not (an unknown capture outcome is retried,
+  never released). The first draft of the compensation test assumed otherwise
+  and failed; ADR 0004 now says so explicitly.
+- A foreign `fromWalletId` is accepted with 202 and fails inside the saga
+  (ledger answers "not found", so existence of other users' wallets is not
+  leaked). Not a synchronous 4xx by design: payments never reads ledger's data
+  (ADR 0004 amendment).
+
+**Running it.** `docker compose up -d payments-db ledger-db redis kafka`,
+`npm ci` in both `apps/payments-service` and `apps/ledger-service`, then
+`cd apps/payments-service && npm run test:int` (ledger is built on demand when
+`dist` is older than `src`). Overrides: `TEST_LEDGER_DATABASE_{HOST,PORT,USER,
+PASSWORD,NAME}`. CI job `payments-integration` got a second Postgres service
+(5433) and an `npm ci` for ledger.
+
+**Numbers.** Payments: unit 244, integration 77 (+10). Ledger unchanged
+(unit 210, integration 174).

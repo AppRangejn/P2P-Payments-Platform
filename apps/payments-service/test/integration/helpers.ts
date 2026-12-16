@@ -120,6 +120,12 @@ export interface TestAppOptions {
   redisPort?: number;
   /** Wires the saga (worker, executor, ledger client) to this ledger URL. */
   saga?: { ledgerUrl: string; env?: Record<string, string> };
+  /**
+   * Key material shared with a REAL ledger-service (e2e): payments then
+   * verifies the tokens ledger issues and signs service tokens ledger trusts.
+   * Without it, throwaway pairs are generated and `tokenFor` signs the tokens.
+   */
+  keys?: { accessPublicPem: string; servicePrivatePem: string };
 }
 
 export async function createTestApp(
@@ -136,11 +142,13 @@ export async function createTestApp(
   Object.assign(process.env, {
     JWT_ACCESS_PUBLIC_KEY_FILES: file(
       'access.pub',
-      access.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+      options.keys?.accessPublicPem ??
+        access.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
     ),
     SERVICE_TOKEN_PRIVATE_KEY_FILE: file(
       'service.key',
-      service.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+      options.keys?.servicePrivatePem ??
+        service.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
     ),
     SAGA_DEADLINE_SECONDS: '120',
   });

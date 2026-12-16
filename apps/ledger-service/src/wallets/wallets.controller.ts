@@ -2,12 +2,17 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   Param,
   ParseUUIDPipe,
   Post,
   Request,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import { Response } from 'express';
+import { parseCorrelationId, parseIdempotencyKey } from '../ledger/idempotency';
+import { CommandResult } from '../ledger/infrastructure/ledger-store';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { WalletsService } from './wallets.service';
 import { DepositDto } from './dto/deposit.dto';
@@ -43,21 +48,44 @@ export class WalletsController {
     return this.wallets.getById(id, req.user.userId);
   }
 
+  // Optional `Idempotency-Key`: a retry with the same key and body returns the
+  // stored response (header `Idempotent-Replayed: true`) without moving money
+  // again; the same key with a different body is a 422.
   @Post(':id/deposit')
-  deposit(
+  async deposit(
     @Request() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: DepositDto,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Headers('x-correlation-id') correlationId: string | undefined,
+    @Res({ passthrough: true }) res: Response,
   ) {
-    return this.wallets.deposit(id, req.user.userId, dto.amount);
+    const options = {
+      idempotencyKey: parseIdempotencyKey(idempotencyKey),
+      correlationId: parseCorrelationId(correlationId),
+    };
+    return reply(res, await this.wallets.deposit(id, req.user.userId, dto.amount, options));
   }
 
   @Post(':id/withdraw')
-  withdraw(
+  async withdraw(
     @Request() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: WithdrawDto,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Headers('x-correlation-id') correlationId: string | undefined,
+    @Res({ passthrough: true }) res: Response,
   ) {
-    return this.wallets.withdraw(id, req.user.userId, dto.amount);
+    const options = {
+      idempotencyKey: parseIdempotencyKey(idempotencyKey),
+      correlationId: parseCorrelationId(correlationId),
+    };
+    return reply(res, await this.wallets.withdraw(id, req.user.userId, dto.amount, options));
   }
+}
+
+function reply(res: Response, result: CommandResult): unknown {
+  res.status(result.status);
+  if (result.replayed) res.setHeader('Idempotent-Replayed', 'true');
+  return result.body;
 }

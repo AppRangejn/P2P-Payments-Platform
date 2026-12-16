@@ -25,7 +25,7 @@ describe('F1: concurrent withdraw/deposit on one wallet (integration)', () => {
     const results = await Promise.all(
       Array.from({ length: 10 }, () =>
         api(t.baseUrl, 'POST', `/wallets/${walletId}/withdraw`, token, {
-          amount: 20,
+          amount: '20',
         }),
       ),
     );
@@ -47,7 +47,7 @@ describe('F1: concurrent withdraw/deposit on one wallet (integration)', () => {
     const results = await Promise.all(
       Array.from({ length: 10 }, () =>
         api(t.baseUrl, 'POST', `/wallets/${walletId}/deposit`, token, {
-          amount: 10,
+          amount: '10',
         }),
       ),
     );
@@ -66,11 +66,13 @@ describe('F1: concurrent withdraw/deposit on one wallet (integration)', () => {
     await blocker.connect();
     await blocker.startTransaction();
     try {
-      await blocker.query('SELECT id FROM wallets WHERE id = $1 FOR UPDATE', [
-        walletId,
-      ]);
+      // Since the event-sourcing refactor the lock is on the projection row.
+      await blocker.query(
+        'SELECT account_id FROM account_balances WHERE account_id = $1 FOR UPDATE',
+        [walletId],
+      );
       const res = await api(t.baseUrl, 'POST', `/wallets/${walletId}/withdraw`, token, {
-        amount: 10,
+        amount: '10',
       });
       expect(res.status).toBe(409);
     } finally {

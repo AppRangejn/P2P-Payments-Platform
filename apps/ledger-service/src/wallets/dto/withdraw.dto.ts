@@ -1,7 +1,6 @@
-import { IsNumber, IsPositive } from 'class-validator';
+import { AmountDto } from './amount';
 
-export class WithdrawDto {
-  @IsNumber()
-  @IsPositive()
-  amount: number;
-}
+// Breaking change (event-sourcing refactor): `amount` is a decimal string in
+// major units ("20.00") instead of a JSON number, so money never passes
+// through floating point. See README "API changes".
+export class WithdrawDto extends AmountDto {}

@@ -45,6 +45,20 @@ export class EnvironmentVariables {
   @Max(200)
   DATABASE_POOL_MAX: number = 20;
 
+  @IsInt()
+  @Min(100)
+  @Max(60000)
+  LEDGER_LOCK_TIMEOUT_MS: number = 5000;
+
+  @IsInt()
+  @Min(1000)
+  @Max(120000)
+  LEDGER_STATEMENT_TIMEOUT_MS: number = 10000;
+
+  /** Comma-separated browser origins allowed by CORS; empty = no CORS. */
+  @IsString()
+  CORS_ORIGINS: string = '';
+
   // Secrets are required (no code-level fallbacks); a minimum length rejects
   // empty/trivial values. Key management itself moves to asymmetric keys with
   // the auth ADR.

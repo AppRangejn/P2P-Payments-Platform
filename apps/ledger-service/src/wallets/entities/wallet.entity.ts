@@ -6,7 +6,11 @@ import {
 } from 'typeorm';
 import { User } from '../../auth/entities/user.entity';
 
-@Entity('wallets')
+// Legacy, read-only: after the event-sourcing refactor the data lives in the
+// ledger (account_balances + events); the backfill migration renamed the
+// table to `wallets_legacy`. Kept only because the starter's User entity
+// declares the relation (auth module stays untouched).
+@Entity('wallets_legacy')
 export class Wallet {
   @PrimaryGeneratedColumn('uuid')
   id: string;

@@ -1,4 +1,5 @@
 import { INestApplication, Module, ValidationPipe } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
@@ -8,6 +9,7 @@ import { User } from '../../src/auth/entities/user.entity';
 import { WalletsModule } from '../../src/wallets/wallets.module';
 import { Wallet } from '../../src/wallets/entities/wallet.entity';
 import { postgresOptions } from '../../src/database/postgres-options';
+import { migrations } from '../../src/migrations';
 
 /**
  * Integration-test harness: the real ledger HTTP stack (controllers, guards,
@@ -50,10 +52,12 @@ async function ensureDatabase(): Promise<void> {
   }
 }
 
-/** Empties the throwaway test database and re-applies all migrations. */
-async function resetDatabase(): Promise<void> {
-  const ds = new DataSource(
-    postgresOptions({
+/** DataSource options for direct SQL against the test database. */
+export function testDataSource(
+  migrationList: Array<(typeof migrations)[number]> = migrations,
+): DataSource {
+  return new DataSource({
+    ...postgresOptions({
       host: db.host,
       port: db.port,
       username: db.user,
@@ -61,7 +65,17 @@ async function resetDatabase(): Promise<void> {
       database: db.database,
       poolMax: 2,
     }),
-  );
+    migrations: migrationList,
+  });
+}
+
+/**
+ * Empties the throwaway test database and re-applies the migrations
+ * (all of them, or only the first `upTo` to test a later one on old data).
+ */
+export async function resetDatabase(upTo = migrations.length): Promise<void> {
+  await ensureDatabase();
+  const ds = testDataSource(migrations.slice(0, upTo));
   await ds.initialize();
   try {
     await ds.query('DROP SCHEMA public CASCADE');
@@ -81,7 +95,6 @@ export async function createTestApp(): Promise<TestApp> {
   // Secrets are read by the auth module at construction / signing time.
   process.env.JWT_ACCESS_SECRET = 'int-test-access';
   process.env.JWT_REFRESH_SECRET = 'int-test-refresh';
-  await ensureDatabase();
   await resetDatabase();
 
   // Mirrors AppModule, but points TypeORM at the throwaway test database.
@@ -96,7 +109,9 @@ export async function createTestApp(): Promise<TestApp> {
         database: db.database,
         entities: [User, Wallet],
         synchronize: false,
+        extra: { max: 20 },
       }),
+      ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }),
       AuthModule,
       WalletsModule,
     ],
@@ -108,7 +123,13 @@ export async function createTestApp(): Promise<TestApp> {
   }).compile();
   const app = moduleRef.createNestApplication({ logger: false });
   // Same pipe configuration as src/main.ts.
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  );
   await app.listen(0, '127.0.0.1');
   return { app, baseUrl: await app.getUrl() };
 }
@@ -117,6 +138,7 @@ export interface ApiResponse {
   status: number;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   body: any;
+  headers: Headers;
 }
 
 export async function api(
@@ -125,12 +147,14 @@ export async function api(
   path: string,
   token?: string,
   body?: unknown,
+  extraHeaders: Record<string, string> = {},
 ): Promise<ApiResponse> {
   const res = await fetch(`${baseUrl}${path}`, {
     method,
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...extraHeaders,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -141,7 +165,7 @@ export async function api(
   } catch {
     // non-JSON body, keep raw text
   }
-  return { status: res.status, body: parsed };
+  return { status: res.status, body: parsed, headers: res.headers };
 }
 
 /** Registers a fresh user and returns its access token. */
@@ -156,7 +180,11 @@ export async function registerUser(baseUrl: string): Promise<string> {
   return res.body.accessToken;
 }
 
-/** Creates (or returns) the caller's USD wallet, optionally funded. */
+/**
+ * Creates (or returns) the caller's USD wallet, optionally funded.
+ * `initialDeposit` is in major units; it is sent as a decimal string, the
+ * API contract since the event-sourcing refactor.
+ */
 export async function createWallet(
   baseUrl: string,
   token: string,
@@ -174,7 +202,7 @@ export async function createWallet(
       'POST',
       `/wallets/${created.body.id}/deposit`,
       token,
-      { amount: initialDeposit },
+      { amount: String(initialDeposit) },
     );
     if (dep.status !== 201) throw new Error(`deposit failed: ${dep.status}`);
   }

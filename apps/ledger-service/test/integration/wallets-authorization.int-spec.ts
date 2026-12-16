@@ -45,7 +45,7 @@ describe('F2: wallet ownership and id validation (integration)', () => {
       'POST',
       `/wallets/${victimWalletId}/withdraw`,
       attackerToken,
-      { amount: 60 },
+      { amount: '60' },
     );
     expect(res.status).toBe(404);
     expect(await ownerBalance()).toBe(100);
@@ -57,7 +57,7 @@ describe('F2: wallet ownership and id validation (integration)', () => {
       'POST',
       `/wallets/${victimWalletId}/deposit`,
       attackerToken,
-      { amount: 1 },
+      { amount: '1' },
     );
     expect(res.status).toBe(404);
     expect(await ownerBalance()).toBe(100);
@@ -70,7 +70,7 @@ describe('F2: wallet ownership and id validation (integration)', () => {
       'POST',
       `/wallets/${victimWalletId}/withdraw`,
       ownerToken,
-      { amount: 10 },
+      { amount: '10' },
     );
     expect(res.status).toBe(201);
     expect(await ownerBalance()).toBe(90);
@@ -93,7 +93,7 @@ describe('F2: wallet ownership and id validation (integration)', () => {
       method,
       `/wallets/${victimWalletId}${suffix}`,
       undefined,
-      method === 'POST' ? { amount: 1 } : undefined,
+      method === 'POST' ? { amount: '1' } : undefined,
     );
     expect(res.status).toBe(401);
     expect(await ownerBalance()).toBeGreaterThan(0);
@@ -109,7 +109,7 @@ describe('F2: wallet ownership and id validation (integration)', () => {
       method,
       `/wallets/${path}`,
       ownerToken,
-      method === 'POST' ? { amount: 1 } : undefined,
+      method === 'POST' ? { amount: '1' } : undefined,
     );
     expect(res.status).toBe(400);
   });

@@ -142,15 +142,115 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
 - Unit tests (`npm test`) no longer pick up `test/integration/`. Integration
   tests have their own config and script (`npm run test:int`) and a separate CI
   job with a Postgres service.
+- Ledger refactor (see "Ledger: event sourcing" below):
+  - `test/wallets.service.spec.ts`: the TypeORM repository mocks are replaced
+    by an in-memory `LedgerStore` that runs the real decision code
+    (`UnitOfWork`, reducer, double-entry gate) and commits only on success.
+    The three original behaviours are still asserted: deposit increases the
+    balance (now also: the external account is debited), withdrawing more than
+    the balance is rejected with nothing written (F3 stays awaited), and the
+    wallet is locked together with its counterparty after an owner check.
+  - Integration tests send amounts as strings (`{ amount: '20' }` instead of
+    `{ amount: 20 }`), the API change below. The F1 "409 on a held lock" test
+    locks the `account_balances` row instead of the removed `wallets` row.
+    Assertions are unchanged.
+  - The integration harness builds the schema from the real migrations
+    instead of `synchronize`, and uses the same `ValidationPipe` options as
+    `main.ts` (now with `forbidNonWhitelisted`).
+  - Jest runs with `workerThreads: true`: with child processes a failing
+    `bigint` assertion was reported as "Do not know how to serialize a BigInt"
+    instead of a diff.
 
 ### Noticed, not part of the planted issues (handled in later work)
 
 - `getOrCreateForUser` can create duplicate wallets for one user and currency
-  under concurrency (no unique `(ownerId, currency)` constraint).
-- Money is handled as JS `number` (`Number(balance)`, `toFixed(2)`). Floating
-  point is replaced by integer minor units in the ledger refactor.
+  under concurrency (no unique `(ownerId, currency)` constraint). **Fixed in
+  the ledger refactor:** unique index + `INSERT … ON CONFLICT DO NOTHING`;
+  test: 20 parallel `POST /wallets` give one wallet.
+- Money is handled as JS `number` (`Number(balance)`, `toFixed(2)`). **Fixed in
+  the ledger refactor:** integer minor units (`bigint`) end to end.
+- `synchronize: true` and an open `enableCors()`. **Fixed:** migrations; CORS
+  only for origins listed in `CORS_ORIGINS` (none by default: the frontend
+  calls the API server-side).
 - Hardcoded JWT secret fallbacks (`?? 'change-me-…'`) in the auth module.
 - `JwtStrategy.validate` does not reject a token without `sub`. Tokens issued
   by the service always carry it, so this only matters together with a forged
   token (see the previous point). Owner checks rely on `req.user.userId`, so
   the strategy should reject such tokens; planned with the auth key changes.
+
+## Ledger: event sourcing (refactor of the starter's naive balance)
+
+The starter stored a mutable `wallets.balance` column. The ledger now keeps an
+append-only event log and derives balances from it (spec §3.3.1, §4.2).
+
+**What stayed / what changed**
+
+| Starter piece | Now |
+|---|---|
+| Auth module, users table, JWT | unchanged |
+| `WalletsController` routes and guards | unchanged routes; `Idempotency-Key` header added |
+| `WalletsService` read-modify-write of `balance` | decisions on the event-sourced account, one DB transaction per command |
+| `wallets` table | migrated to event streams, then renamed `wallets_legacy` (kept for audit, never written) |
+| `synchronize: true` | TypeORM migrations, applied before the app starts (advisory-locked) |
+
+**Migration of existing wallets** (`1765929600001-backfill-legacy-wallets`):
+every wallet keeps its id and becomes an account stream; a positive balance
+becomes an opening-balance entry against `external:<CUR>`. The `wallets`
+table is locked for the migration and renamed to `wallets_legacy`, not
+dropped. Duplicate wallets of one owner and currency (possible through the
+starter's creation race) are merged into the one with the smallest id: each
+keeps its own opening entry (`legacyWalletId` in the event metadata), so no
+money is lost; the other ids answer 404 afterwards. An unknown currency, a
+negative balance or one above the account limit stops the migration with an
+error, and nothing is changed.
+
+**How a money command runs** (`src/ledger/infrastructure/ledger-store.ts`):
+claim the idempotency key → lock the involved account rows in ascending id
+order (no deadlocks; bounded wait → 409) → pure decision code checks the
+rules (`src/ledger/domain`) → double-entry check (postings of every entry sum
+to 0 per currency) → batched insert of events, postings, holds, outbox
+messages and the balance projection → store the response for the key →
+commit. Deposits and withdrawals are mock bank rails: each is a journal entry
+between the wallet and the `external:<CUR>` system account.
+
+**Guarantees enforced by the database as well, not only by code:** `events`
+and `postings` reject `UPDATE`/`DELETE`/`TRUNCATE`; a deferred trigger rejects
+at `COMMIT` any journal entry whose postings do not sum to zero; a `CHECK`
+forbids negative available money on user accounts; `UNIQUE (stream_id,
+stream_version)`; a posting can only be in its account's currency (composite
+foreign key); one wallet per owner and currency.
+
+**Known gaps (planned):** the app connects as the database owner (a
+superuser in compose), which could disable triggers; a separate least-privilege
+role for the app (no `UPDATE`/`DELETE`/`TRUNCATE` on `events`/`postings`) is
+planned. Old idempotency keys are not cleaned up yet (retention job), and
+deposit/withdraw are not rate-limited yet (BFF / throttler). Deposit is a
+self-service mock rail by design (spec §9).
+
+**Load:** the system accounts that pair with every deposit/withdrawal are
+split into 8 shards per currency (`external:USD:0..7`, picked by a hash of the
+wallet id). With a single row, every deposit in the system would queue on its
+lock. Writes to different wallets therefore don't contend; writes to one
+wallet are serialised by design. Each command runs a constant number of
+statements (batched `unnest` inserts), and streams are never replayed on the
+request path: the `account_balances` row is the snapshot.
+
+**API changes (breaking)**
+
+- `POST /wallets/:id/deposit` and `/withdraw`: `amount` is a decimal string
+  in major units (`"20.00"`), not a JSON number. Numbers, more decimals than
+  the currency has (`"1.001"`), signs, exponents and unknown fields are
+  rejected with 400. Reason: no floating point anywhere in money handling.
+- Wallet responses keep `id`, `ownerId`, `currency` and `balance` (now a
+  string, e.g. `"80.00"`) and add `available` and `held`.
+- Optional `Idempotency-Key` header on deposit/withdraw: the same key with the
+  same body returns the stored response (`Idempotent-Replayed: true`) without
+  moving money again, also for parallel duplicates; the same key with a
+  different body is 422. Keys are scoped per user. Business rejections (e.g.
+  `INSUFFICIENT_FUNDS`) are stored and replayed too: the same key always gives
+  the same result, even if the balance changed in between; a new attempt needs
+  a new key. Malformed requests (400 from validation) are not stored.
+- Optional `X-Correlation-Id` header (same format as the key, otherwise
+  generated): stored in the metadata of every event of the command.
+- Errors carry a stable `error` code (`INSUFFICIENT_FUNDS` stays a 400 as in
+  the starter); a busy wallet is 409.

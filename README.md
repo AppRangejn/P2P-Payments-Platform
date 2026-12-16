@@ -13,8 +13,9 @@
 
 ## Що ще НЕ реалізовано
 
-- `apps/payments-service` — лише каркас контролера/DTO, бізнес-логіки саги
-  переказу немає (`NotImplementedException`).
+- `apps/payments-service` — створення й статус переказу з ідемпотентністю
+  працюють (крок 6c), але саму сагу (виконання кроків, виклики ledger,
+  компенсація) ще не реалізовано: перекази лишаються в `CREATED`.
 - `apps/notifications-service` — порожній Nest-проєкт, лише `/health`.
 - Форма переказу, split-рахунки, admin-екран на фронтенді.
 
@@ -681,3 +682,62 @@ in front, and sustained (minutes-long) load. Duplicate-key races are tested in
 `internal-api.int-spec.ts`.
 
 Run: `cd apps/ledger-service && npx jest --config test/jest-integration.json --runInBand test/integration/ledger-load`.
+
+## Payments service: transfers API (step 6c)
+
+Work in progress: this covers creating and reading a transfer. The saga that
+executes it (ledger calls, compensation, events to Kafka) is the next
+sub-steps; until then a created transfer stays in `CREATED`.
+
+**API changes (breaking, starter contract)**
+
+- `POST /transfers` and `GET /transfers/:id` now require a user access token
+  (the starter endpoints were open). The owner always comes from the token,
+  never from the body.
+- `amount` is a decimal string in major units (`"20.00"`), not a JSON number,
+  as in ledger. More decimals than the currency has, signs, exponents and
+  unknown body fields are rejected with 400.
+- `toWalletIdentifier` must be an email (the only identifier ledger resolves);
+  it is trimmed; its case is kept because ledger matches the email exactly. New optional `toCurrency` (default: same as
+  `currency`); the FX step itself comes with the saga.
+- `Idempotency-Key` header is required (400 if missing or malformed).
+  The response is `202` with `Location: /transfers/:id`.
+
+**Idempotency.** Keys are scoped per owner: `UNIQUE (owner_id, idempotency_key)`.
+Creation is one `INSERT … ON CONFLICT DO NOTHING RETURNING` in a READ COMMITTED
+transaction together with the `TransferCreated` outbox row, so there is no
+check-then-insert: parallel duplicates queue on the unique index, the losers
+read the winner's committed row and answer `202` + `Idempotent-Replayed: true`
+with the same transfer. The key is bound to the request by a hash of the
+*parsed* request (minor units, trimmed recipient, defaulted `toCurrency`),
+so `"10"` and `"10.00"` replay, while a different body under the same key is
+`422`. Replays write no event. A replay returns the transfer's current state, not a
+byte-identical copy of the first 202. Transfer rows are never purged, so a key never
+expires (unlike ledger's, which are purged after 24 h+).
+
+**Reading.** `GET /transfers/:id` queries by id *and* owner; someone else's
+transfer and a missing one are the same `404` (no enumeration). The response
+has `status` (`processing | retry_pending | compensating | completed | failed`,
+derived), `state`, `failureReason`, amounts as strings and `steps[]` timings.
+
+**Schema** (`payments-db`, migration `1766016000000-transfers`): `transfers`
+(bigint minor units, CHECK constraints on amount, currency, state, failure
+reason; partial index for due open transfers), `transfer_steps`, `outbox`
+(same shape as ledger's).
+
+**Tests.** Unit 120 total in payments-service (money vectors mirroring
+ledger's, request canonicalisation, DTO rules, view). Integration 20
+(`cd apps/payments-service && npm run test:int`, needs `docker compose up -d
+payments-db`): including 50 parallel duplicates, 422 on a changed body, per-owner
+keys, IDOR 404, 401, DB-level CHECKs. No existing test was changed.
+
+**Known gaps, to close in the saga sub-steps:** `fromWalletId` ownership is
+not checked at creation (payments cannot see wallets): ledger rejects a
+foreign wallet at the hold step through `act.sub`, shown as `FAILED`
+(`source_wallet_unavailable`), with an integration test to follow. A
+self-transfer is not rejected yet (RESOLVED step). Whether an email is
+registered can be inferred from `recipient_unavailable`; the per-user rate
+limit narrows that.
+
+**Not yet:** rate limit on `POST /transfers` (6f), saga execution (6d), outbox
+relay to Kafka (6e).

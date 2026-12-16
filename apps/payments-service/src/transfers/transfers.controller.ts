@@ -1,21 +1,77 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
-import { TransfersService } from './transfers.service';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Request,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import { Response } from 'express';
+import { AuthUser } from '../auth/jwt.strategy';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { parseCorrelationId, parseIdempotencyKey } from '../common/idempotency';
 import { CreateTransferDto } from './dto/create-transfer.dto';
+import { TransfersService } from './transfers.service';
+
+interface AuthenticatedRequest {
+  user: AuthUser;
+}
+
+// W3C Trace Context; anything else is dropped (it goes into events/logs).
+const TRACEPARENT = /^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/;
 
 @Controller('transfers')
+@UseGuards(JwtAuthGuard)
 export class TransfersController {
   constructor(private readonly transfers: TransfersService) {}
 
-  // TODO: бізнес-логіка саги переказу ще не реалізована.
-  // Каркас контролера й DTO є — реалізуйте кроки саги, компенсацію
-  // й ідемпотентність у TransfersService (див. ТЗ, розділ 4.2).
+  /**
+   * Starts a transfer. 202: the saga runs in the background; poll
+   * `GET /transfers/:id`. `Idempotency-Key` is required: a retry with the
+   * same key and body returns the same transfer (`Idempotent-Replayed: true`),
+   * the same key with another body is 422.
+   */
   @Post()
-  create(@Body() dto: CreateTransferDto) {
-    return this.transfers.create(dto);
+  @HttpCode(202)
+  async create(
+    @Request() req: AuthenticatedRequest,
+    @Body() dto: CreateTransferDto,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Headers('x-correlation-id') correlationId: string | undefined,
+    @Headers('traceparent') traceparent: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const key = parseIdempotencyKey(idempotencyKey);
+    if (key === undefined) {
+      throw new BadRequestException('Idempotency-Key header is required');
+    }
+    const correlation = parseCorrelationId(correlationId);
+    res.setHeader('X-Correlation-Id', correlation);
+    const { transfer, replayed } = await this.transfers.create(dto, {
+      ownerId: req.user.userId,
+      idempotencyKey: key,
+      correlationId: correlation,
+      traceparent:
+        traceparent !== undefined && TRACEPARENT.test(traceparent)
+          ? traceparent
+          : undefined,
+    });
+    res.setHeader('Location', `/transfers/${transfer.id}`);
+    if (replayed) res.setHeader('Idempotent-Replayed', 'true');
+    return transfer;
   }
 
   @Get(':id')
-  getStatus(@Param('id') id: string) {
-    return this.transfers.getStatus(id);
+  getStatus(
+    @Request() req: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.transfers.getStatus(id, req.user.userId);
   }
 }

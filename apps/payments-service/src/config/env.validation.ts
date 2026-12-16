@@ -50,6 +50,15 @@ export class EnvironmentVariables {
   @IsUrl({ require_tld: false, protocols: ['http', 'https'] })
   LEDGER_SERVICE_URL!: string;
 
+  /**
+   * Time budget of one transfer saga from creation. Before the hold is
+   * placed an overrun fails the transfer; after it, the hold is released.
+   */
+  @IsInt()
+  @Min(10)
+  @Max(3600)
+  SAGA_DEADLINE_SECONDS: number = 120;
+
   /** Comma-separated browser origins allowed by CORS; empty = no CORS. */
   @IsString()
   CORS_ORIGINS: string = '';

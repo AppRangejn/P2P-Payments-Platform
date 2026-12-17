@@ -5,7 +5,7 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APPS=("$@")
-[ ${#APPS[@]} -eq 0 ] && APPS=(ledger-service payments-service notifications-service frontend)
+[ ${#APPS[@]} -eq 0 ] && APPS=(ledger-service payments-service notifications-service bff frontend)
 
 failed=()
 for app in "${APPS[@]}"; do

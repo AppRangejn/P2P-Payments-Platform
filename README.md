@@ -1121,3 +1121,61 @@ as in 6h.
 
 **Numbers.** Notifications: unit 101, integration 19 (from 0). Other services
 unchanged (payments unit 251 / int 79, ledger unit 217 / int 175).
+
+## BFF: session, CSRF, validation, resilient upstreams (step 7b)
+
+`apps/bff` (NestJS, port 3004) is the single entry point for the browser (ADR 0002).
+The reasoning below is the ADR in short; frontend wiring comes later, the starter's
+Next.js route handlers still call ledger directly until then.
+
+**Session.** Ledger issues the tokens; the BFF turns them into two httpOnly,
+SameSite=Strict cookies (`bff_at` for the whole API, `bff_rt` only for `/auth`) and
+never puts a token in a response body. The access token is verified locally (ES256, public key only,
+pinned issuer/audience, `exp` required) and forwarded unchanged, so ledger, payments and
+notifications authorise again; the BFF adds no user id and rejects client-sent ones (unknown body
+fields are 400, `X-User-Id`-style headers are ignored). Cookies only: an `Authorization`
+header from the browser is ignored.
+
+**Routes.** `POST /auth/register|login|refresh|logout`, `GET /auth/session`,
+`GET|POST /wallets`, `GET /wallets/:id`, `POST /wallets/:id/deposit|withdraw`,
+`POST /transfers` and deposit/withdraw (Idempotency-Key required on all money POSTs: stricter than
+ledger, where it is optional, so every money call can be retried safely), `GET /transfers/:id`, `GET /activity`,
+`GET /overview` (wallets + latest activity in parallel; a failing section is listed in
+`degraded`, the rest is returned), `/health`, `/metrics`, Swagger at `/docs`
+(first Swagger in the repo; off by default in production).
+
+**CSRF.** Cookies are SameSite=Strict; additionally every POST needs `X-Requested-With: bff` and, if an
+`Origin` is present, it must be in `CORS_ORIGINS` (403 otherwise).
+
+**Failures.** One upstream client per service: timeout, jittered retries only for calls that are safe to
+repeat (GET, or POST with an `Idempotency-Key`), circuit breaker. A deposit without a key is sent once,
+because after a timeout the outcome is unknown (so every money POST requires a key). A failed POST
+answers "outcome unknown, retry with the same Idempotency-Key"; a client retry may show
+`Idempotent-Replayed: true` even for its first request, which is not an error. 5xx/network errors become 502/504/503 without the
+upstream body; 4xx keep their status with only `statusCode/error/message/code`.
+
+**Rate limits** (Redis, per user and per IP, fail-open and counted in a metric): login 20/min per IP and
+10/min per account (hashed email), register 10/min, refresh 30/min, transfers 20/min per user, money 30/min,
+feed 120/min. This closes the "no throttle on GET /activity" gap of step 7a.
+
+**Tracing.** The BFF starts the trace; one Jaeger trace now runs BFF -> payments -> ledger (and
+notifications for the feed). Checked manually through compose with a real transfer: register, deposit,
+transfer 202, replay (`Idempotent-Replayed: true`), status COMPLETED, another user gets 404 for both the
+transfer and the wallet, a POST without `X-Requested-With` is 403.
+
+**Tests.** Unit 71 (cookie parsing/flags, CSRF matrix, token forgery/alg=none/expiry, upstream client
+retry/timeout/breaker rules, error sanitising, rate-limit keys, env). Integration 47 against a real Redis
+with fake upstreams (login/refresh/logout cookies, wrong credentials, per-account limit,
+key passed through, lost answer retried with the same key, no retry without a key, IDOR attempts,
+partial overview, correlation id handling).
+
+**Known limits.** Logout clears the cookies but ledger has no revoke endpoint, so a copied refresh token
+stays usable until it is rotated or expires; the per-account login limit also counts successful logins, so
+an attacker can keep one account's logins throttled (accepted against password guessing); behind a reverse
+proxy `TRUST_PROXY_HOPS` must be set or all clients share one IP bucket; Swagger is on in compose (loopback
+only), off by default in production; limits are fixed windows and
+fail open if Redis is down; Secure cookies on `http://localhost` need Chrome/Firefox; the WebSocket still
+authenticates with the token in its first message until the ticket (step 7c).
+
+**Numbers.** BFF: unit 71, integration 47 (from 0). Others unchanged (payments 251/79, ledger 217/175,
+notifications 101/19).

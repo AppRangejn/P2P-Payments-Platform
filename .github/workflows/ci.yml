@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [ledger-service, payments-service, notifications-service, frontend]
+        app: [ledger-service, payments-service, notifications-service, bff, frontend]
     defaults:
       run:
         working-directory: apps/${{ matrix.app }}
@@ -171,4 +171,25 @@ jobs:
       - name: Start Kafka and Redis
         working-directory: .
         run: docker compose up -d --wait kafka redis
+      - run: npm run test:int
+
+  bff-integration:
+    name: bff integration tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/bff
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: apps/bff/package-lock.json
+      - run: npm ci
+      # Rate-limit tests use the compose Redis (127.0.0.1:6379, dev password);
+      # upstream services are faked in-process.
+      - name: Start Redis
+        working-directory: .
+        run: docker compose up -d --wait redis
       - run: npm run test:int

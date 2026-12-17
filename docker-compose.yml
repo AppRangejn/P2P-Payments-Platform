@@ -271,6 +271,42 @@ services:
     healthcheck: *app-healthcheck
     restart: unless-stopped
 
+  # Browser-facing API (ADR 0002 / 0010): the only service the frontend should talk to.
+  bff:
+    build: ./apps/bff
+    env_file: ./apps/bff/.env.example
+    environment:
+      # Secret from the root .env (never from the app's .env.example).
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-dev-redis-password}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      # The image runs with NODE_ENV=production, which requires Secure cookies.
+      # Chrome and Firefox accept them on http://localhost (Safari does not:
+      # use HTTPS there).
+      COOKIE_SECURE: 'true'
+    # Public keys only (volume subpath, read-only): it verifies user tokens.
+    volumes:
+      - type: volume
+        source: auth-keys
+        target: /run/keys/public
+        read_only: true
+        volume:
+          subpath: public
+    depends_on:
+      auth-keys-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      ledger-service:
+        condition: service_healthy
+      payments-service:
+        condition: service_healthy
+      notifications-service:
+        condition: service_healthy
+    ports:
+      - '127.0.0.1:3004:3004'
+    healthcheck: *app-healthcheck
+    restart: unless-stopped
+
   frontend:
     build: ./apps/frontend
     env_file: ./apps/frontend/.env.example

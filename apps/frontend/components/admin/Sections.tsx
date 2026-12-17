@@ -1,4 +1,5 @@
 import { ErrorBox } from '../ErrorBox';
+import { LocalTime } from '../LocalTime';
 import { bffGet, load } from '@/lib/bff-server';
 
 interface Recon {
@@ -42,7 +43,7 @@ export async function ReconciliationCard() {
     <div>
       <p role="status" style={{ color: r.consistent ? '#1a7f37' : '#cf222e' }}>
         <strong>{r.consistent ? 'Книги збігаються' : 'Є розбіжності!'}</strong>{' '}
-        <span style={{ color: '#57606a' }}>перевірено {new Date(r.checkedAt).toLocaleString('uk-UA')}</span>
+        <span style={{ color: '#57606a' }}>перевірено <LocalTime iso={r.checkedAt} /></span>
       </p>
       <p>
         Подвійний запис: {r.zeroSum.ok ? 'сума = 0' : 'порушено'} · перерахунок з подій: {r.rebuild.ok ? 'ок' : 'розбіжності'} (рахунків{' '}
@@ -108,7 +109,7 @@ export async function TracesTable() {
             <td>{t.services.join(', ')}</td>
             <td>{t.durationMs}</td>
             <td>{t.spanCount}</td>
-            <td>{new Date(t.startTime).toLocaleTimeString('uk-UA')}</td>
+            <td><LocalTime iso={t.startTime} timeOnly /></td>
             <td>
               {JAEGER_UI ? (
                 <a href={`${JAEGER_UI}/trace/${encodeURIComponent(t.traceId)}`} target="_blank" rel="noreferrer noopener">

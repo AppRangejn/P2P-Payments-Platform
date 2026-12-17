@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { LocalTime } from './LocalTime';
 import { useBff } from '@/lib/bff-context';
 import { ACTIVITY_TYPES, parseActivityItem, type ActivityItem, type ActivityType } from '@/lib/realtime/messages';
 import { useRealtime } from '@/lib/realtime/RealtimeProvider';
@@ -138,7 +139,7 @@ export function ActivityFeed({ initial }: { initial: FeedPage }) {
               </>
             )}
             <div style={{ color: '#57606a', fontSize: 12 }}>
-              {new Date(it.occurredAt).toLocaleString('uk-UA')}
+              <LocalTime iso={it.occurredAt} />
             </div>
           </li>
         ))}

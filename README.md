@@ -209,7 +209,7 @@ cd apps/<service> && npm run test:int  # integration tests against real Postgres
 | payments-service | 272 | 106 (includes e2e against the real ledger) |
 | notifications-service | 141 | 26 |
 | bff | 104 | 94 |
-| frontend (vitest) | 73 | — |
+| frontend (vitest) | 75 | — |
 
 (Counts after the cloud-review fixes below; the integration numbers were run against compose Postgres, Redis and
 Kafka.) What they prove, mapped to spec §6: projection from events, zero-sum per operation and
@@ -415,6 +415,13 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
 
 ### Noticed, not part of the planted issues (handled in later work)
 
+- **Hydration mismatch on timestamps (found by clicking through the running stack).** With a browser time
+  zone different from the server's (UTC container), `/activity` threw React errors #425/#422 because five places
+  called `toLocaleString('uk-UA')` with the default zone. New `components/LocalTime.tsx` renders UTC on the server
+  and on the first client pass, then switches to local time after mount. Red test: `test/local-time.spec.tsx`.
+  No existing test changed. Live checks that found nothing: money flows, parallel same-key transfers (one effect),
+  IDOR on wallets/transfers/shares, refresh rotation and logout revocation, WebSocket ticket replay/garbage/flood,
+  CORS, `X-Forwarded-For` rotation vs login limit, 2 MB body (413).
 - **Full-project audit (final pass).** Fixed: (1) the default FX table had a
   risk-free cycle (`USD/EUR=0.92` x `EUR/USD=1.087` = 1.00004, a user could loop
   their own wallets and drain the FX accounts): `EUR/USD` is now `1.086` and

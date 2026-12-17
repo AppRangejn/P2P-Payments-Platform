@@ -18,6 +18,7 @@ import {
   type TransferView,
 } from '@/lib/useTransferProgress';
 import { ErrorBox } from '../ErrorBox';
+import { LocalTime } from '../LocalTime';
 import { TransferProgress } from '../TransferProgress';
 
 /**
@@ -76,8 +77,12 @@ export function SplitBillDetail({
         {bill.role === 'initiator'
           ? 'Ви створили цей рахунок.'
           : `Виставив(ла): ${bill.initiatorEmail}`}
-        {bill.dueAt &&
-          ` Сплатити до ${new Date(bill.dueAt).toLocaleString('uk-UA')}.`}
+        {bill.dueAt && (
+          <>
+            {' '}
+            Сплатити до <LocalTime iso={bill.dueAt} />.
+          </>
+        )}
       </p>
       <ul style={{ listStyle: 'none', padding: 0 }}>
         {bill.shares.map((s) => (

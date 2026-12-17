@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useBff } from '@/lib/bff-context';
 import { ErrorBox } from '../ErrorBox';
+import { LocalTime } from '../LocalTime';
 
 interface EventEntry {
   eventId: string;
@@ -81,7 +82,7 @@ export function EventLog() {
               <tr key={ev.eventId}>
                 <td>{ev.streamVersion}</td>
                 <td>{ev.type}</td>
-                <td>{new Date(ev.occurredAt).toLocaleString('uk-UA')}</td>
+                <td><LocalTime iso={ev.occurredAt} /></td>
                 <td>
                   <code>{JSON.stringify(ev.payload)}</code>
                   {ev.upcastError && <div style={{ color: '#cf222e' }}>{ev.upcastError}</div>}

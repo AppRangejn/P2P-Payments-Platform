@@ -16,7 +16,18 @@ import {
   type SocketLike,
 } from './client';
 import type { ActivityItem, ServerMessage, TransferStatusMsg } from './messages';
-import { applyBalance, maxId, mergeActivity, type VersionMap, type WalletView } from './stores';
+import {
+  applyBalance,
+  maxId,
+  mergeActivity,
+  rememberTransfer,
+  type VersionMap,
+  type WalletView,
+} from './stores';
+
+// Bounds for a tab that stays open for days (live pushes are only a cache; a reload refetches).
+const MAX_LIVE_ACTIVITY = 200;
+const MAX_TRACKED_TRANSFERS = 50;
 
 interface RealtimeValue {
   connection: ConnectionState;
@@ -67,11 +78,11 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
           });
           break;
         case 'transfer.status':
-          setTransferStatuses((cur) => ({ ...cur, [msg.transferId]: msg }));
+          setTransferStatuses((cur) => rememberTransfer(cur, msg, MAX_TRACKED_TRANSFERS));
           break;
         case 'activity':
           lastActivity.current = maxId([msg.item.id], lastActivity.current);
-          setLiveActivity((cur) => mergeActivity(cur, [msg.item]));
+          setLiveActivity((cur) => mergeActivity(cur, [msg.item], MAX_LIVE_ACTIVITY));
           break;
         default:
           break;

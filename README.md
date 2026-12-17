@@ -205,11 +205,11 @@ cd apps/<service> && npm run test:int  # integration tests against real Postgres
 
 | App | Unit | Integration |
 |---|---|---|
-| ledger-service | 221 | 186 |
-| payments-service | 272 | 106 (includes e2e against the real ledger) |
+| ledger-service | 223 | 186 |
+| payments-service | 274 | 106 (includes e2e against the real ledger) |
 | notifications-service | 141 | 26 |
-| bff | 104 | 94 |
-| frontend (vitest) | 75 | — |
+| bff | 107 | 94 |
+| frontend (vitest) | 77 | — |
 
 (Counts after the cloud-review fixes below; the integration numbers were run against compose Postgres, Redis and
 Kafka.) What they prove, mapped to spec §6: projection from events, zero-sum per operation and
@@ -415,6 +415,22 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
 
 ### Noticed, not part of the planted issues (handled in later work)
 
+- **Final live audit (click-through + three reviewers).** Found and fixed, each with a red test first:
+  (1) **FX rounding minted money on a round trip.** Half-up on each leg turned 0.21 UAH into 1 cent and that cent
+  into 0.41 UAH (+0.20 UAH per two transfers between a user's own wallets); both legs sum to zero, so reconciliation
+  could not see it, and `assertNoArbitrage` only checked the rate product. `convertMinor` now floors in both services
+  (ledger recomputes the credit with the same rule); test `fx-roundtrip.spec.ts` loops A->B->A for every default pair
+  and amount 1..3000. **Behaviour change:** credits are never rounded up; amounts that floor to 0 are refused as before.
+  Changed existing tests: both `money.spec.ts` (`1n USD->UAH at 0.5` now 0, the 1e23 boundary vector is `1e23 - 1`).
+  (2) Parallel `POST /auth/register` of one email gave 500/502 (the loser hit the UNIQUE index); now 409
+  (`auth.service.spec.ts`). (3) Registration password max is 72 (bcrypt truncates after 72 bytes) in ledger and BFF;
+  login keeps 128. **Breaking API change:** register rejects passwords of 73-128 characters. (4) Frontend: live
+  activity capped at 200 and transfer statuses at 50 per tab (`messages-stores.spec.ts`). (5) Timestamps
+  hydration-safe (`LocalTime`, `local-time.spec.tsx`).
+  Left as is, on purpose: login limit is keyed by email (10/min), so someone who knows an email can make that account
+  answer 429 for a minute; the alternative (per IP+email) lets a botnet guess passwords freely. A late `placeHold`
+  after a FAILED transfer reserves funds until `HOLD_EXPIRES_SECONDS` (bounded, ADR 0004). Register reveals whether an
+  email exists (409), which is the usual trade-off for a sign-up form; it is limited to 10/min per IP.
 - **Hydration mismatch on timestamps (found by clicking through the running stack).** With a browser time
   zone different from the server's (UTC container), `/activity` threw React errors #425/#422 because five places
   called `toLocaleString('uk-UA')` with the default zone. New `components/LocalTime.tsx` renders UTC on the server
@@ -693,8 +709,8 @@ path as deposits/withdrawals.
   ledger does not choose the rate.
   - It does check that the credited amount equals the held amount converted
     at the stated rate, with **one rounding rule: exact rational arithmetic
-    in `bigint`, then half up to the target's minor unit**
-    (`convertMinor`). A mismatch → 422 `FX_AMOUNT_MISMATCH`.
+    in `bigint`, then DOWN (floor) to the target's minor unit, in the
+    system's favour** (`convertMinor`; was half up, see "Final audit" below). A mismatch → 422 `FX_AMOUNT_MISMATCH`.
   - Without that check, a unit or rate bug in payments would mint money in
     the target currency that no zero-sum check can see (the `fx` account
     would just go negative).

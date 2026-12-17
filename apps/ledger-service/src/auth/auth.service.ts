@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { createHash, randomUUID } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { QueryFailedError, Repository } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { User } from './entities/user.entity';
@@ -43,9 +43,22 @@ export class AuthService {
       throw new ConflictException('Email вже зареєстровано');
     }
     const passwordHash = await bcrypt.hash(dto.password, 10);
-    const user = await this.users.save(
-      this.users.create({ email: dto.email, passwordHash }),
-    );
+    let user: User;
+    try {
+      user = await this.users.save(
+        this.users.create({ email: dto.email, passwordHash }),
+      );
+    } catch (err) {
+      // Two parallel registrations both pass the findOne above; the UNIQUE
+      // index decides the winner. The loser is a conflict, not a 500.
+      if (
+        err instanceof QueryFailedError &&
+        (err.driverError as { code?: string } | undefined)?.code === '23505'
+      ) {
+        throw new ConflictException('Email вже зареєстровано');
+      }
+      throw err;
+    }
     return this.issueTokens(user);
   }
 

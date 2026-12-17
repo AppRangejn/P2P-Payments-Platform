@@ -104,8 +104,10 @@ const RATE = /^(0|[1-9]\d{0,11})(?:\.(\d{1,12}))?$/;
 /**
  * Converts minor units of `from` into minor units of `to` at `rate`.
  *
- * Exact rational arithmetic in bigint, then ONE rounding step: half up to
- * the target's minor unit. This is the single documented FX rounding rule;
+ * Exact rational arithmetic in bigint, then ONE rounding step: DOWN (floor)
+ * to the target's minor unit, in the system's favour. Half-up let a round
+ * trip profit on tiny amounts (0.21 UAH -> 1 cent -> 0.41 UAH) while every
+ * entry still summed to zero; with a rate product <= 1 floor never does. This is the single documented FX rounding rule;
  * the payments side must price with the same rule, and the ledger rejects a
  * credit that does not match it.
  */
@@ -126,5 +128,5 @@ export function convertMinor(
     amountMinor * rateUnits * 10n ** BigInt(currencyExponent(to));
   const denominator =
     10n ** BigInt(fraction.length + currencyExponent(from));
-  return (2n * numerator + denominator) / (2n * denominator); // half up
+  return numerator / denominator; // floor: both operands are positive
 }

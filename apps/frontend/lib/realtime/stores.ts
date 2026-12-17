@@ -50,12 +50,39 @@ export function compareIds(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** Merge items into a newest-first list, deduped by id. */
-export function mergeActivity(current: ActivityItem[], incoming: ActivityItem[]): ActivityItem[] {
+/**
+ * Merge items into a newest-first list, deduped by id. `limit` keeps only the
+ * newest N: live pushes accumulate for as long as a tab stays open, so they
+ * must be bounded (paged history in the feed is not capped).
+ */
+export function mergeActivity(
+  current: ActivityItem[],
+  incoming: ActivityItem[],
+  limit = Infinity,
+): ActivityItem[] {
   const byId = new Map<string, ActivityItem>();
   for (const it of current) byId.set(it.id, it);
   for (const it of incoming) if (!byId.has(it.id)) byId.set(it.id, it);
-  return [...byId.values()].sort((a, b) => compareIds(b.id, a.id));
+  const sorted = [...byId.values()].sort((a, b) => compareIds(b.id, a.id));
+  return sorted.length > limit ? sorted.slice(0, limit) : sorted;
+}
+
+/**
+ * Remembers the latest status per transfer, evicting the oldest-inserted
+ * entries beyond `max` (a tab open for days sees an unbounded stream of ids).
+ * An update of a known transfer moves it to the newest position.
+ */
+export function rememberTransfer<T extends { transferId: string }>(
+  current: Record<string, T>,
+  msg: T,
+  max: number,
+): Record<string, T> {
+  const next = { ...current };
+  delete next[msg.transferId]; // re-insert below so it counts as the newest
+  next[msg.transferId] = msg;
+  const keys = Object.keys(next);
+  for (const k of keys.slice(0, Math.max(0, keys.length - max))) delete next[k];
+  return next;
 }
 
 export function maxId(ids: string[], start = '0'): string {

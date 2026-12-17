@@ -126,9 +126,12 @@ describe('Transfer rate limit (integration, Redis)', () => {
   });
 
   it('keeps counters in its own Redis namespace and without raw ids elsewhere', async () => {
+    // Only keys created by THIS request count: a developer's running compose
+    // stack (ledger, BFF) shares the same Redis and owns other `rl:*` keys.
+    const before = new Set(await redis.keys('rl:*'));
     await create(t.tokenFor(randomUUID()));
-    const keys = await redis.keys('rl:*');
-    expect(keys.length).toBeGreaterThan(0);
-    expect(keys.filter((k) => !k.startsWith('rl:payments:'))).toEqual([]);
+    const created = (await redis.keys('rl:*')).filter((k) => !before.has(k));
+    expect(created.length).toBeGreaterThan(0);
+    expect(created.filter((k) => !k.startsWith('rl:payments:'))).toEqual([]);
   });
 });

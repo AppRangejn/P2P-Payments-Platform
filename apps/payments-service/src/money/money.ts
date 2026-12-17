@@ -75,8 +75,10 @@ export function isValidRate(rate: string): boolean {
 
 /**
  * Converts minor units of `from` into minor units of `to` at `rate`.
- * Exact rational arithmetic in bigint, then ONE rounding step: half up to the
- * target minor unit. This MUST stay identical to ledger's `convertMinor`:
+ * Exact rational arithmetic in bigint, then ONE rounding step: DOWN (floor) to
+ * the target minor unit, i.e. in the system's favour. Half-up let a round trip
+ * profit on tiny amounts (0.21 UAH -> 1 cent -> 0.41 UAH); with a rate product
+ * <= 1 (enforced by assertNoArbitrage) floor makes any round trip a loss or a tie. This MUST stay identical to ledger's `convertMinor`:
  * ledger recomputes the credit and answers FX_AMOUNT_MISMATCH on any drift
  * (shared vectors in test/money guard it).
  */
@@ -97,5 +99,5 @@ export function convertMinor(
   const numerator =
     amountMinor * rateUnits * 10n ** BigInt(currencyExponent(to));
   const denominator = 10n ** BigInt(fraction.length + currencyExponent(from));
-  return (2n * numerator + denominator) / (2n * denominator); // half up
+  return numerator / denominator; // floor: both operands are positive
 }

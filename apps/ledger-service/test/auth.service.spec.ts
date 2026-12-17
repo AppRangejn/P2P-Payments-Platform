@@ -3,6 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
+import { QueryFailedError } from 'typeorm';
 import { AuthService } from '../src/auth/auth.service';
 import { User } from '../src/auth/entities/user.entity';
 import { TOKEN_KEYS } from '../src/auth/token-keys';
@@ -47,6 +48,27 @@ describe('AuthService', () => {
     await expect(
       service.register({ email: 'dup@example.com', password: 'password123' }),
     ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('maps a unique-violation from a parallel register of the same email to 409, not 500', async () => {
+    // Both requests passed the findOne check; the loser hits the UNIQUE index.
+    usersRepo.findOne.mockResolvedValueOnce(null);
+    usersRepo.save.mockRejectedValueOnce(
+      Object.assign(new QueryFailedError('insert', [], new Error('dup')), {
+        driverError: { code: '23505' },
+      }),
+    );
+    await expect(
+      service.register({ email: 'race@example.com', password: 'password123' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('still surfaces unrelated database errors on register', async () => {
+    usersRepo.findOne.mockResolvedValueOnce(null);
+    usersRepo.save.mockRejectedValueOnce(new Error('connection lost'));
+    await expect(
+      service.register({ email: 'x@example.com', password: 'password123' }),
+    ).rejects.toThrow('connection lost');
   });
 
   it('rejects login with a wrong password', async () => {

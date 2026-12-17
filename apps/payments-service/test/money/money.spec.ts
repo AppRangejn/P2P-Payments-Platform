@@ -66,10 +66,10 @@ describe('money: decimal string <-> bigint minor units (mirrors ledger)', () => 
 // Ledger recomputes the credit with its own copy of this rule and refuses a
 // different number (FX_AMOUNT_MISMATCH), so a drift here would fail every
 // cross-currency transfer at capture.
-describe('money: FX conversion (mirrors ledger: half up, one rounding step)', () => {
+describe('money: FX conversion (mirrors ledger: floor, one rounding step)', () => {
   it.each([
     [5000n, 'USD', 'UAH', '41.25', 206250n],
-    [1n, 'USD', 'UAH', '0.5', 1n],
+    [1n, 'USD', 'UAH', '0.5', 0n],
     [1n, 'USD', 'UAH', '0.49', 0n],
     [10000n, 'UAH', 'EUR', '0.0215', 215n],
     [333n, 'EUR', 'USD', '1.085', 361n],
@@ -78,7 +78,7 @@ describe('money: FX conversion (mirrors ledger: half up, one rounding step)', ()
       'USD',
       'UAH',
       '999999999999.999999999999',
-      10n ** 23n,
+      10n ** 23n - 1n,
     ],
   ] as const)('%p %s -> %s at %s = %p', (amount, from, to, rate, expected) => {
     expect(convertMinor(amount, from, to, rate)).toBe(expected);

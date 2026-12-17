@@ -1,7 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { normalizeEmail } from '../normalize-email';
-import { IsEmail, MinLength } from 'class-validator';
+import { IsEmail, MaxLength, MinLength } from 'class-validator';
 
 export class RegisterDto {
   @ApiProperty({ example: 'alice@example.com' })
@@ -13,7 +13,10 @@ export class RegisterDto {
   @IsEmail()
   email: string;
 
-  @ApiProperty({ minLength: 8, writeOnly: true })
+  // bcrypt only reads the first 72 bytes: a longer password would silently be
+  // truncated, so the limit is explicit instead of a hidden weakness.
+  @ApiProperty({ minLength: 8, maxLength: 72, writeOnly: true })
   @MinLength(8)
+  @MaxLength(72)
   password: string;
 }

@@ -14,7 +14,7 @@ export interface TransferRequest {
 
 /**
  * Canonical form of a request. The hash is computed over PARSED values
- * (minor units, defaulted `toCurrency`, lower-cased wallet id; the recipient email keeps its case because ledger matches it exactly), not the raw text:
+ * (minor units, defaulted `toCurrency`, lower-cased wallet id; the recipient email is hashed as typed; ledger lower-cases it when it resolves the wallet), not the raw text:
  * "10" and "10.00", or an omitted `toCurrency` and an explicit equal one, are
  * the same operation, and a retry that spells it differently must replay
  * instead of being rejected as a different body (422).

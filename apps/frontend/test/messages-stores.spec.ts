@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseServerMessage } from '@/lib/realtime/messages';
-import { applyBalance, mergeActivity, type WalletView } from '@/lib/realtime/stores';
+import { applyBalance, mergeActivity, rememberTransfer, type WalletView } from '@/lib/realtime/stores';
 
 const balance = (over: Record<string, unknown> = {}) => ({
   type: 'balance.changed',
@@ -58,5 +58,27 @@ describe('mergeActivity', () => {
   it('dedupes by id and sorts newest first (numeric, not lexical)', () => {
     const out = mergeActivity([item('9'), item('10')], [item('10'), item('11'), item('2')]);
     expect(out.map((i) => i.id)).toEqual(['11', '10', '9', '2']);
+  });
+
+  it('keeps only the newest `limit` items so a long-lived tab cannot grow without bound', () => {
+    const many = Array.from({ length: 500 }, (_, i) => item(String(i + 1)));
+    const out = mergeActivity([], many, 200);
+    expect(out).toHaveLength(200);
+    expect(out[0].id).toBe('500');
+    expect(out[199].id).toBe('301');
+  });
+});
+
+describe('rememberTransfer', () => {
+  it('stores the latest status per transfer and evicts the oldest beyond the cap', () => {
+    let map: Record<string, { transferId: string; state: string }> = {};
+    for (let i = 0; i < 60; i++) map = rememberTransfer(map, { transferId: `t${i}`, state: 'CREATED' }, 50);
+    expect(Object.keys(map)).toHaveLength(50);
+    expect(map.t0).toBeUndefined();
+    expect(map.t59).toBeDefined();
+    // an update of a known transfer replaces it and does not evict others
+    map = rememberTransfer(map, { transferId: 't59', state: 'COMPLETED' }, 50);
+    expect(map.t59.state).toBe('COMPLETED');
+    expect(Object.keys(map)).toHaveLength(50);
   });
 });

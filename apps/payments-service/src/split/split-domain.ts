@@ -64,7 +64,7 @@ export interface SplitBillInput {
 }
 
 export interface CanonicalShare {
-  /** Trimmed, case preserved (ledger matches emails exactly). */
+  /** Trimmed, case preserved as typed (ledger lower-cases emails when it resolves them). */
   email: string;
   amountMinor: bigint;
 }

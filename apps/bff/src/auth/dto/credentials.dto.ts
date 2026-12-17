@@ -28,9 +28,12 @@ export class RegisterDto {
   @MaxLength(254)
   email!: string;
 
-  @ApiProperty({ minLength: 8, maxLength: 128 })
+  // bcrypt (ledger) only reads the first 72 bytes: a longer password would be
+  // silently truncated, so registration refuses it. Login keeps 128 above so
+  // nobody is locked out by a 400 instead of a plain 401.
+  @ApiProperty({ minLength: 8, maxLength: 72 })
   @IsString()
   @MinLength(8)
-  @MaxLength(128)
+  @MaxLength(72)
   password!: string;
 }

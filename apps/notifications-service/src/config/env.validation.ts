@@ -119,6 +119,14 @@ export class EnvironmentVariables {
   @IsString()
   WS_ALLOWED_ORIGINS: string = '';
 
+  /**
+   * Legacy login with a raw access token in the first message. 'false' =
+   * tickets only (what compose runs). A string: implicit conversion would turn
+   * the text "false" into true.
+   */
+  @IsIn(['true', 'false'])
+  WS_TOKEN_AUTH_ENABLED: string = 'true';
+
   /** A socket that has not authenticated by then is closed (4401). */
   @IsInt()
   @Min(500)
@@ -191,6 +199,15 @@ export class EnvironmentVariables {
   @IsString()
   @IsNotEmpty()
   JWT_ACCESS_PUBLIC_KEY_FILES!: string;
+
+  /**
+   * Public key(s) of the BFF's WebSocket-ticket signer (ADR 0011); never a
+   * private key. Required when raw-token login is off, or nobody could connect.
+   */
+  @ValidateIf((o: EnvironmentVariables) => o.WS_TOKEN_AUTH_ENABLED === 'false')
+  @IsString()
+  @IsNotEmpty()
+  JWT_TICKET_PUBLIC_KEY_FILES: string = '';
 }
 
 export function validateEnv(
@@ -215,6 +232,16 @@ export function validateEnv(
   if (String(config.NODE_ENV) === 'production' && validated.REDIS_HOST === '') {
     throw new Error(
       'Invalid environment: REDIS_HOST is required in production (cross-instance fan-out)',
+    );
+  }
+  // Raw access tokens on the WebSocket are a legacy path for the pre-BFF
+  // setup; a production deployment must use tickets only.
+  if (
+    String(config.NODE_ENV) === 'production' &&
+    validated.WS_TOKEN_AUTH_ENABLED !== 'false'
+  ) {
+    throw new Error(
+      'Invalid environment: WS_TOKEN_AUTH_ENABLED must be "false" in production (tickets only)',
     );
   }
   return validated;

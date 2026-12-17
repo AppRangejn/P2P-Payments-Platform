@@ -4,13 +4,15 @@
  * messages are `LiveMessage` plus the control messages at the bottom.
  */
 export type ClientMessage =
+  /** Exactly one credential: a BFF ticket (preferred) or, while enabled, an access token. */
+  | { type: 'auth'; ticket: string }
   | { type: 'auth'; token: string }
   /** Replay feed rows with id > afterId (default 0) before/while live. */
   | { type: 'resume'; afterId: string }
   | { type: 'ping' };
 
 const ALLOWED_KEYS: Record<string, readonly string[]> = {
-  auth: ['type', 'token'],
+  auth: ['type', 'token', 'ticket'],
   resume: ['type', 'afterId'],
   ping: ['type'],
 };
@@ -35,12 +37,22 @@ export function parseClientMessage(raw: string): ClientMessage | undefined {
     return undefined;
   }
   switch (m.type) {
-    case 'auth':
-      return typeof m.token === 'string' &&
-        m.token.length > 0 &&
-        m.token.length <= MAX_TOKEN_LENGTH
-        ? { type: 'auth', token: m.token }
-        : undefined;
+    case 'auth': {
+      // Exactly one of `ticket` / `token`.
+      const credential = [m.ticket, m.token].filter((v) => v !== undefined);
+      const [value] = credential;
+      if (
+        credential.length !== 1 ||
+        typeof value !== 'string' ||
+        value.length === 0 ||
+        value.length > MAX_TOKEN_LENGTH
+      ) {
+        return undefined;
+      }
+      return m.ticket !== undefined
+        ? { type: 'auth', ticket: value }
+        : { type: 'auth', token: value };
+    }
     case 'resume': {
       const after = m.afterId ?? '0';
       return typeof after === 'string' && CURSOR_RE.test(after)

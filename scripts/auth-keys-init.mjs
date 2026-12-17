@@ -8,6 +8,8 @@
 //   public/access.pub     verifies access tokens            (every service)
 //   public/service.pub    verifies payments service tokens  (ledger)
 //   ledger/refresh.secret HS256 secret of refresh tokens     (ledger only)
+//   bff/ticket.key        private, signs WebSocket tickets   (bff only)
+//   public/ticket.pub     verifies WebSocket tickets         (notifications)
 //
 // Each service mounts only its own private subdirectory plus `public/`, so a
 // compromised service never sees another service's private key. Re-running is
@@ -62,11 +64,13 @@ function ensurePair(privatePath, publicPath) {
 
 ensureDir(join(ROOT, 'ledger'), 0o500);
 ensureDir(join(ROOT, 'payments'), 0o500);
+ensureDir(join(ROOT, 'bff'), 0o500);
 ensureDir(join(ROOT, 'public'), 0o555);
 // This script runs as root, which bypasses the 0500 directory mode; the app
 // user (uid 1000) can only read.
 ensurePair(join(ROOT, 'ledger', 'access.key'), join(ROOT, 'public', 'access.pub'));
 ensurePair(join(ROOT, 'payments', 'service.key'), join(ROOT, 'public', 'service.pub'));
+ensurePair(join(ROOT, 'bff', 'ticket.key'), join(ROOT, 'public', 'ticket.pub'));
 
 // 48 random bytes (384 bits): refresh tokens are signed with it, and only
 // ledger reads it. Never a value from an example file.

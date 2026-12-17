@@ -61,6 +61,15 @@ export const POLICIES = {
     name: 'money',
     rules: [{ by: 'user', limit: 30, windowMs: MINUTE }],
   },
+  ticket: {
+    name: 'ws_ticket',
+    rules: [{ by: 'user', limit: 10, windowMs: MINUTE }],
+  },
+  admin: {
+    name: 'admin',
+    // Reconciliation rebuilds every balance: keep admin reads cheap to abuse-proof.
+    rules: [{ by: 'user', limit: 30, windowMs: MINUTE }],
+  },
   feed: {
     name: 'feed',
     rules: [{ by: 'user', limit: 120, windowMs: MINUTE }],
@@ -89,10 +98,11 @@ export class RateLimitGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const policy = this.reflector.get<RateLimitPolicy | undefined>(
-      POLICY_KEY,
-      context.getHandler(),
-    );
+    // Handler first, then the controller class (a class-level @RateLimit
+    // applies to every route of the controller).
+    const policy = this.reflector.getAllAndOverride<
+      RateLimitPolicy | undefined
+    >(POLICY_KEY, [context.getHandler(), context.getClass()]);
     if (!policy) return true;
     const http = context.switchToHttp();
     const req = http.getRequest<SessionRequest>();

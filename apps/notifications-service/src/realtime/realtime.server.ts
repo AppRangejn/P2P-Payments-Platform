@@ -10,11 +10,13 @@ import { HttpAdapterHost } from '@nestjs/core';
 import { RawData, WebSocket, WebSocketServer } from 'ws';
 import { ActivityRepository } from '../activity/activity.repository';
 import { AccessTokenVerifier, AuthUser } from '../auth/access-token.verifier';
+import { TicketVerifier, WS_TICKET } from '../auth/ticket.verifier';
 import { LiveMessage } from '../events/live-message';
 import { wsConnections, wsPushed } from '../observability/metrics';
 import { FANOUT } from './realtime.tokens';
 import { FanOut } from './fanout';
 import { CLOSE, parseClientMessage } from './protocol';
+import { TICKET_STORE, TicketStore } from './ticket-store';
 
 /** Frames above this are refused by `ws` itself (closes with 1009). */
 const MAX_PAYLOAD_BYTES = 4096;
@@ -27,6 +29,8 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
 interface Client {
   ws: WebSocket;
   user?: AuthUser;
+  /** An `auth` message is being verified (the ticket check awaits Redis). */
+  authenticating?: boolean;
   alive: boolean;
   /** Live messages held back while the replay / `ready` reply is in flight. */
   holding: boolean;
@@ -63,6 +67,8 @@ export class RealtimeServer
   private readonly maxMessages: number;
   private readonly heartbeatMs: number;
   private readonly pageSize: number;
+  /** Legacy `{auth, token}` login; off once the BFF issues tickets (ADR 0011). */
+  private readonly tokenAuthEnabled: boolean;
 
   constructor(
     private readonly adapterHost: HttpAdapterHost,
@@ -70,6 +76,8 @@ export class RealtimeServer
     private readonly verifier: AccessTokenVerifier,
     private readonly repo: ActivityRepository,
     @Inject(FANOUT) private readonly fanout: FanOut,
+    private readonly tickets: TicketVerifier,
+    @Inject(TICKET_STORE) private readonly ticketStore: TicketStore,
   ) {
     this.allowedOrigins = new Set(
       String(config.get('WS_ALLOWED_ORIGINS') ?? '')
@@ -84,6 +92,7 @@ export class RealtimeServer
     this.maxMessages = Number(config.get('WS_MAX_MESSAGES_PER_10S') ?? 20);
     this.heartbeatMs = Number(config.get('WS_HEARTBEAT_MS') ?? 30000);
     this.pageSize = Number(config.get('FEED_MAX_PAGE') ?? 100);
+    this.tokenAuthEnabled = config.get('WS_TOKEN_AUTH_ENABLED') !== 'false';
   }
 
   onApplicationBootstrap(): void {
@@ -239,7 +248,7 @@ export class RealtimeServer
       this.send(client, { type: 'pong' });
       return;
     }
-    if (msg.type === 'auth') return this.authenticate(client, msg.token);
+    if (msg.type === 'auth') return this.authenticate(client, msg);
     // resume
     if (!client.user)
       return this.close(client, CLOSE.UNAUTHORIZED, 'auth first');
@@ -247,15 +256,27 @@ export class RealtimeServer
     await this.replay(client, client.user.userId, msg.afterId);
   }
 
-  private async authenticate(client: Client, token: string): Promise<void> {
-    if (client.user)
+  private async authenticate(
+    client: Client,
+    msg: { ticket: string } | { token: string },
+  ): Promise<void> {
+    // A second `auth` while the first is still being verified would register
+    // the socket twice (gauge drift, leaked per-user slot): refuse it outright.
+    if (client.user || client.authenticating)
       return this.close(client, CLOSE.PROTOCOL, 'already authenticated');
+    client.authenticating = true;
     let user: AuthUser;
     try {
-      user = this.verifier.verify(token);
+      user = await this.verifyCredential(msg);
     } catch {
+      // One answer for every failure (bad signature, replay, Redis down):
+      // the client must not learn which check it failed.
       return this.close(client, CLOSE.UNAUTHORIZED, 'unauthorized');
+    } finally {
+      client.authenticating = false;
     }
+    // The socket may have been closed while the ticket was being consumed.
+    if (client.ws.readyState !== WebSocket.OPEN) return;
     const set = this.byUser.get(user.userId) ?? new Set<Client>();
     if (set.size >= this.maxPerUser) {
       return this.close(
@@ -290,6 +311,28 @@ export class RealtimeServer
     const lastActivityId = await this.repo.lastId(user.userId);
     this.send(client, { type: 'ready', lastActivityId });
     this.flush(client);
+  }
+
+  /**
+   * A ticket is verified, then CONSUMED (single use, shared through Redis)
+   * before the socket is trusted; consuming fails closed. The legacy access
+   * token path stays only while WS_TOKEN_AUTH_ENABLED is not 'false'.
+   */
+  private async verifyCredential(
+    msg: { ticket: string } | { token: string },
+  ): Promise<AuthUser> {
+    if ('token' in msg) {
+      if (!this.tokenAuthEnabled) throw new Error('token auth disabled');
+      return this.verifier.verify(msg.token);
+    }
+    const { user, jti } = this.tickets.verify(msg.ticket);
+    // Marker outlives the ticket by a wide margin (not `exp - now + 5`), so
+    // clock skew between instances cannot reopen a replay window near expiry.
+    const ttl = WS_TICKET.maxLifetimeSeconds + 30;
+    if (!(await this.ticketStore.consume(jti, ttl))) {
+      throw new Error('ticket already used');
+    }
+    return user;
   }
 
   /** Sends feed rows newer than `afterId`, then releases held live messages. */

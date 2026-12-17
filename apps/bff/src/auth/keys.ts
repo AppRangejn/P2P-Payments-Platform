@@ -1,4 +1,9 @@
-import { KeyObject, createHash, createPublicKey } from 'crypto';
+import {
+  KeyObject,
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+} from 'crypto';
 import { readFileSync } from 'fs';
 
 /**
@@ -78,4 +83,36 @@ export function loadPublicKeys(
     throw new KeyConfigError(`${label}: at least one public key is required`);
   }
   return keys;
+}
+
+export interface SigningKey {
+  kid: string;
+  privateKey: KeyObject;
+}
+
+/**
+ * The BFF's own ticket-signing key (ADR 0011), a separate key from ledger's
+ * access-token key. Checked at startup like the public keys: a missing or
+ * wrong-curve key stops the process with an error that names the file.
+ */
+export function loadSigningKey(path: string, label: string): SigningKey {
+  let pem: string;
+  try {
+    pem = readFileSync(path, 'utf8');
+  } catch {
+    throw new KeyConfigError(`${label}: cannot read key file ${path}`);
+  }
+  let privateKey: KeyObject;
+  try {
+    privateKey = createPrivateKey(pem);
+  } catch {
+    throw new KeyConfigError(`${label}: not a valid PEM private key`);
+  }
+  if (
+    privateKey.asymmetricKeyType !== 'ec' ||
+    privateKey.asymmetricKeyDetails?.namedCurve !== CURVE
+  ) {
+    throw new KeyConfigError(`${label}: key must be an EC P-256 key`);
+  }
+  return { kid: keyId(createPublicKey(privateKey)), privateKey };
 }

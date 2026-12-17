@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import { generateKeyPairSync, KeyObject } from 'crypto';
 import { JwtService } from '@nestjs/jwt';
 import { keyId, PublicKeySet } from '../../src/auth/keys';
@@ -50,3 +51,33 @@ export class TestIssuer {
 export const USER_A = '11111111-1111-4111-8111-111111111111';
 export const USER_B = '22222222-2222-4222-8222-222222222222';
 export const USER_C = '33333333-3333-4333-8333-333333333333';
+
+/** A BFF-style WebSocket ticket (ADR 0011): own issuer/audience, `jti`, `sessionExp`. */
+export function signTicket(
+  issuer: TestIssuer,
+  userId: string,
+  options: {
+    jti?: string;
+    sessionExpIn?: number;
+    expiresIn?: number;
+    audience?: string;
+    issuer?: string;
+    role?: string;
+    kid?: string;
+  } = {},
+): string {
+  return issuer.sign(
+    {
+      sub: userId,
+      role: options.role ?? 'user',
+      jti: options.jti ?? randomBytes(16).toString('base64url'),
+      sessionExp: Math.floor(Date.now() / 1000) + (options.sessionExpIn ?? 900),
+    },
+    {
+      expiresIn: options.expiresIn ?? 30,
+      issuer: options.issuer ?? 'bff',
+      audience: options.audience ?? 'notifications-ws',
+      kid: options.kid,
+    },
+  );
+}

@@ -49,12 +49,24 @@ describe('validateEnv', () => {
     );
   });
 
+  it('production refuses raw-token WebSocket login (tickets only)', () => {
+    expect(() =>
+      validateEnv({ ...base, NODE_ENV: 'production', REDIS_HOST: 'redis' }),
+    ).toThrow('WS_TOKEN_AUTH_ENABLED');
+  });
+
   it('requires Redis in production (cross-instance fan-out)', () => {
     expect(() => validateEnv({ ...base, NODE_ENV: 'production' })).toThrow(
       /REDIS_HOST/,
     );
     expect(() =>
-      validateEnv({ ...base, NODE_ENV: 'production', REDIS_HOST: 'redis' }),
+      validateEnv({
+        ...base,
+        NODE_ENV: 'production',
+        REDIS_HOST: 'redis',
+        WS_TOKEN_AUTH_ENABLED: 'false',
+        JWT_TICKET_PUBLIC_KEY_FILES: '/run/keys/public/ticket.pub',
+      }),
     ).not.toThrow();
   });
 

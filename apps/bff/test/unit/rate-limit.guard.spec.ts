@@ -17,6 +17,13 @@ class Dummy {
   }
 }
 
+@RateLimit(POLICIES.feed)
+class ClassLevel {
+  list() {
+    return 1;
+  }
+}
+
 function setup(allowed: (key: string) => boolean) {
   const hit = jest.fn(async (key: string) => ({
     allowed: allowed(key),
@@ -26,9 +33,14 @@ function setup(allowed: (key: string) => boolean) {
     hit,
   } as unknown as RateLimitService);
   const headers: Record<string, string> = {};
-  const run = (handler: () => number, req: Record<string, unknown>) =>
+  const run = (
+    handler: () => number,
+    req: Record<string, unknown>,
+    cls: unknown = Dummy,
+  ) =>
     guard.canActivate({
       getHandler: () => handler,
+      getClass: () => cls,
       switchToHttp: () => ({
         getRequest: () => req,
         getResponse: () => ({
@@ -44,6 +56,16 @@ describe('RateLimitGuard', () => {
     const { run, hit } = setup(() => false);
     await expect(run(Dummy.prototype.open, {})).resolves.toBe(true);
     expect(hit).not.toHaveBeenCalled();
+  });
+
+  it('a class-level @RateLimit applies to every handler of the controller', async () => {
+    const { run, hit } = setup(() => true);
+    await run(
+      ClassLevel.prototype.list,
+      { user: { userId: 'u1' } },
+      ClassLevel,
+    );
+    expect(hit.mock.calls[0][0]).toBe('feed:user:u1');
   });
 
   it('counts per IP and per hashed email; the email itself never reaches Redis', async () => {

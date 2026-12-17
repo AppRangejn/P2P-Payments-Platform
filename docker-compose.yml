@@ -283,7 +283,8 @@ services:
       # Chrome and Firefox accept them on http://localhost (Safari does not:
       # use HTTPS there).
       COOKIE_SECURE: 'true'
-    # Public keys only (volume subpath, read-only): it verifies user tokens.
+    # Public keys (verify user tokens) plus its OWN private ticket key: the
+    # `bff` subpath holds nothing else (ADR 0011).
     volumes:
       - type: volume
         source: auth-keys
@@ -291,6 +292,12 @@ services:
         read_only: true
         volume:
           subpath: public
+      - type: volume
+        source: auth-keys
+        target: /run/keys/private
+        read_only: true
+        volume:
+          subpath: bff
     depends_on:
       auth-keys-init:
         condition: service_completed_successfully

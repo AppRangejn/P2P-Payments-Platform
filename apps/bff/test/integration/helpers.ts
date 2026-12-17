@@ -10,6 +10,8 @@ import { FakeUpstream } from '../support/fake-upstream';
 import { TestIssuer, USER_A } from '../support/tokens';
 
 export const issuer = new TestIssuer();
+/** The BFF's own ticket key pair (separate from ledger's access key). */
+export const ticketIssuer = new TestIssuer();
 export const ORIGIN = 'http://localhost:3000';
 /** Headers every state-changing browser call must carry (CSRF guard). */
 export const CSRF = { Origin: ORIGIN, 'X-Requested-With': 'bff' };
@@ -19,6 +21,7 @@ export interface Harness {
   ledger: FakeUpstream;
   payments: FakeUpstream;
   notifications: FakeUpstream;
+  jaeger: FakeUpstream;
   http: () => ReturnType<typeof request>;
   close: () => Promise<void>;
 }
@@ -46,7 +49,13 @@ export async function boot(
   const ledger = new FakeUpstream();
   const payments = new FakeUpstream();
   const notifications = new FakeUpstream();
-  await Promise.all([ledger.start(), payments.start(), notifications.start()]);
+  const jaeger = new FakeUpstream();
+  await Promise.all([
+    ledger.start(),
+    payments.start(),
+    notifications.start(),
+    jaeger.start(),
+  ]);
 
   const dir = mkdtempSync(join(tmpdir(), 'bff-keys-'));
   const keyFile = join(dir, 'access.pub');
@@ -54,7 +63,15 @@ export async function boot(
     keyFile,
     issuer.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
   );
+  const ticketKeyFile = join(dir, 'ticket.key');
+  writeFileSync(
+    ticketKeyFile,
+    ticketIssuer.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+  );
   Object.assign(process.env, {
+    JAEGER_QUERY_URL: jaeger.url,
+    WS_PUBLIC_URL: 'ws://localhost:3003/ws',
+    TICKET_PRIVATE_KEY_FILE: ticketKeyFile,
     PORT: '3004',
     LEDGER_SERVICE_URL: ledger.url,
     PAYMENTS_SERVICE_URL: payments.url,
@@ -94,10 +111,16 @@ export async function boot(
     ledger,
     payments,
     notifications,
+    jaeger,
     http: () => request(app.getHttpServer()),
     close: async () => {
       await app.close();
-      await Promise.all([ledger.stop(), payments.stop(), notifications.stop()]);
+      await Promise.all([
+        ledger.stop(),
+        payments.stop(),
+        notifications.stop(),
+        jaeger.stop(),
+      ]);
     },
   };
 }

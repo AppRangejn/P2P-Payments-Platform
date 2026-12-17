@@ -9,6 +9,8 @@ export class Upstreams {
   readonly ledger: UpstreamClient;
   readonly payments: UpstreamClient;
   readonly notifications: UpstreamClient;
+  /** Read-only trace queries for the admin dashboard. */
+  readonly jaeger: UpstreamClient;
 
   constructor(config: ConfigService) {
     const make = (name: string, urlKey: string) =>
@@ -25,5 +27,6 @@ export class Upstreams {
     this.ledger = make('ledger', 'LEDGER_SERVICE_URL');
     this.payments = make('payments', 'PAYMENTS_SERVICE_URL');
     this.notifications = make('notifications', 'NOTIFICATIONS_SERVICE_URL');
+    this.jaeger = make('jaeger', 'JAEGER_QUERY_URL');
   }
 }

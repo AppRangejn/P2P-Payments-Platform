@@ -33,6 +33,23 @@ export class EnvironmentVariables {
   @IsUrl(URL_OPTIONS)
   NOTIFICATIONS_SERVICE_URL!: string;
 
+  /** Jaeger query API (read-only), for the admin trace dashboard. */
+  @IsUrl(URL_OPTIONS)
+  JAEGER_QUERY_URL!: string;
+
+  /**
+   * Public WebSocket URL the browser should open (returned with the ticket).
+   * Configured, never derived from request headers.
+   */
+  @IsUrl({ require_tld: false, protocols: ['ws', 'wss'] })
+  WS_PUBLIC_URL!: string;
+
+  /** Lifetime of a WebSocket ticket (single use, so keep it short). */
+  @IsInt()
+  @Min(5)
+  @Max(60)
+  TICKET_TTL_SECONDS: number = 30;
+
   /** Per-attempt timeout of one upstream call. */
   @IsInt()
   @Min(100)
@@ -99,6 +116,11 @@ export class EnvironmentVariables {
   SWAGGER_ENABLED: string =
     process.env.NODE_ENV === 'production' ? 'false' : 'true';
 
+  /** The BFF's OWN ticket-signing key (ADR 0011); never ledger's key. */
+  @IsString()
+  @IsNotEmpty()
+  TICKET_PRIVATE_KEY_FILE!: string;
+
   /** Public keys of ledger's access-token signer (ADR 0005); never a private key. */
   @IsString()
   @IsNotEmpty()
@@ -129,6 +151,17 @@ export function validateEnv(
   ) {
     throw new Error(
       'Invalid environment: COOKIE_SECURE and RATE_LIMIT_ENABLED must be "true" in production',
+    );
+  }
+  // The ticket travels in the first WebSocket message: cleartext ws:// is accepted for localhost only.
+  if (
+    process.env.NODE_ENV === 'production' &&
+    !/^(wss:\/\/|ws:\/\/(localhost|127\.0\.0\.1)[:/])/.test(
+      validated.WS_PUBLIC_URL,
+    )
+  ) {
+    throw new Error(
+      'Invalid environment: WS_PUBLIC_URL must be wss:// (or ws://localhost) in production',
     );
   }
   return validated;

@@ -3,11 +3,19 @@ import { HttpAdapterHost } from '@nestjs/core';
 import { createServer, Server } from 'http';
 import { AddressInfo } from 'net';
 import { AccessTokenVerifier } from '../../src/auth/access-token.verifier';
+import { TicketVerifier } from '../../src/auth/ticket.verifier';
+import { LocalTicketStore, TicketStore } from '../../src/realtime/ticket-store';
 import { ActivityItemView } from '../../src/events/live-message';
 import { LocalFanOut } from '../../src/realtime/fanout';
 import { RealtimeServer } from '../../src/realtime/realtime.server';
 import { TestSocket } from '../support/ws-client';
-import { TestIssuer, USER_A, USER_B, USER_C } from '../support/tokens';
+import {
+  TestIssuer,
+  USER_A,
+  USER_B,
+  USER_C,
+  signTicket,
+} from '../support/tokens';
 
 const item = (id: string): ActivityItemView => ({
   id,
@@ -19,6 +27,9 @@ const item = (id: string): ActivityItemView => ({
 
 describe('RealtimeServer (WebSocket)', () => {
   const issuer = new TestIssuer();
+  // The BFF signs tickets with its own key pair (never ledger's).
+  const bff = new TestIssuer();
+  let ticketStore: TicketStore;
   let http: Server;
   let rt: RealtimeServer;
   let fanout: LocalFanOut;
@@ -26,7 +37,11 @@ describe('RealtimeServer (WebSocket)', () => {
   let list: jest.Mock;
   const open: TestSocket[] = [];
 
-  async function start(config: Record<string, unknown> = {}): Promise<void> {
+  async function start(
+    config: Record<string, unknown> = {},
+    store?: TicketStore,
+  ): Promise<void> {
+    ticketStore = store ?? new LocalTicketStore();
     http = createServer();
     await new Promise<void>((r) => http.listen(0, '127.0.0.1', r));
     url = `ws://127.0.0.1:${(http.address() as AddressInfo).port}/ws`;
@@ -48,6 +63,8 @@ describe('RealtimeServer (WebSocket)', () => {
       new AccessTokenVerifier(issuer.keys),
       { lastId: jest.fn().mockResolvedValue('5'), list } as never,
       fanout,
+      new TicketVerifier(bff.keys),
+      ticketStore,
     );
     rt.onApplicationBootstrap();
   }
@@ -134,6 +151,128 @@ describe('RealtimeServer (WebSocket)', () => {
     open.push(second);
     await expect(second.closed()).resolves.toBe(4429);
     expect(first.closeCode).toBeUndefined();
+  });
+
+  describe('ticket authentication (ADR 0011)', () => {
+    async function ticketLogin(ticket: string): Promise<TestSocket> {
+      const s = await TestSocket.open(url);
+      open.push(s);
+      s.send({ type: 'auth', ticket });
+      return s;
+    }
+
+    it("a valid ticket authenticates and the socket gets that user's feed cursor", async () => {
+      await start();
+      const s = await ticketLogin(signTicket(bff, USER_A));
+      await expect(s.nextMessage(0)).resolves.toMatchObject({
+        type: 'ready',
+        lastActivityId: '5',
+      });
+    });
+
+    it('the SAME ticket twice: the second socket is refused (4401)', async () => {
+      await start();
+      const ticket = signTicket(bff, USER_A);
+      const first = await ticketLogin(ticket);
+      await first.nextMessage(0);
+      const second = await ticketLogin(ticket);
+      await expect(second.closed()).resolves.toBe(4401);
+    });
+
+    it.each([
+      [
+        'signed by another key (forged)',
+        () => signTicket(new TestIssuer(), USER_A),
+      ],
+      ["signed with ledger's key", () => signTicket(issuer, USER_A)],
+      ['expired', () => signTicket(bff, USER_A, { expiresIn: -5 })],
+      [
+        'for another audience',
+        () => signTicket(bff, USER_A, { audience: 'p2p-api' }),
+      ],
+      [
+        'from another issuer',
+        () => signTicket(bff, USER_A, { issuer: 'ledger-service' }),
+      ],
+      [
+        'living longer than a minute',
+        () => signTicket(bff, USER_A, { expiresIn: 3600 }),
+      ],
+      [
+        'with a dead session',
+        () => signTicket(bff, USER_A, { sessionExpIn: -1 }),
+      ],
+      ['with a non-UUID subject', () => signTicket(bff, 'admin')],
+      ['with a short jti', () => signTicket(bff, USER_A, { jti: 'a' })],
+    ])('a ticket %s is refused (4401)', async (_name, make) => {
+      await start();
+      const s = await ticketLogin(make());
+      await expect(s.closed()).resolves.toBe(4401);
+    });
+
+    it('an access token is not a ticket, and a ticket is not an access token', async () => {
+      await start();
+      const asTicket = await ticketLogin(issuer.sign({ sub: USER_A }));
+      await expect(asTicket.closed()).resolves.toBe(4401);
+      const s = await TestSocket.open(url);
+      open.push(s);
+      s.send({ type: 'auth', token: signTicket(bff, USER_A) });
+      await expect(s.closed()).resolves.toBe(4401);
+    });
+
+    it('fails closed when the single-use store is unavailable', async () => {
+      await start(
+        {},
+        { consume: jest.fn().mockRejectedValue(new Error('redis down')) },
+      );
+      const s = await ticketLogin(signTicket(bff, USER_A));
+      await expect(s.closed()).resolves.toBe(4401);
+    });
+
+    it('with WS_TOKEN_AUTH_ENABLED=false a raw access token is refused but a ticket works', async () => {
+      await start({ WS_TOKEN_AUTH_ENABLED: 'false' });
+      const raw = await TestSocket.open(url);
+      open.push(raw);
+      raw.send({ type: 'auth', token: issuer.sign({ sub: USER_A }) });
+      await expect(raw.closed()).resolves.toBe(4401);
+      const s = await ticketLogin(signTicket(bff, USER_A));
+      await expect(s.nextMessage(0)).resolves.toMatchObject({ type: 'ready' });
+    });
+
+    it("a ticket never delivers another user's pushes", async () => {
+      await start();
+      const a = await ticketLogin(signTicket(bff, USER_A));
+      await a.nextMessage(0);
+      await fanout.publish([
+        { userId: USER_B, message: { type: 'balance.changed' } as never },
+      ]);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(a.messages).toHaveLength(1);
+    });
+
+    it('two auth frames sent back to back register the socket once; the second is a protocol error', async () => {
+      await start();
+      const s = await TestSocket.open(url);
+      open.push(s);
+      s.send({ type: 'auth', ticket: signTicket(bff, USER_A) });
+      s.send({ type: 'auth', ticket: signTicket(bff, USER_B) });
+      await expect(s.closed()).resolves.toBe(4400);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(rt.connectionCount()).toBe(0);
+    });
+
+    it('both credentials in one message, or none, is a protocol error (4400)', async () => {
+      await start();
+      for (const msg of [
+        { type: 'auth', ticket: signTicket(bff, USER_A), token: 'x.y.z' },
+        { type: 'auth' },
+      ]) {
+        const s = await TestSocket.open(url);
+        open.push(s);
+        s.send(msg);
+        await expect(s.closed()).resolves.toBe(4400);
+      }
+    });
   });
 
   it('closes a socket that does not authenticate in time (4401)', async () => {

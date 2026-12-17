@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -31,6 +32,20 @@ export class SessionGuard implements CanActivate {
     if (!token) throw new UnauthorizedException();
     req.user = this.verifier.verify(token);
     req.accessToken = token;
+    return true;
+  }
+}
+
+/**
+ * Admin-only routes (ADR 0011). Runs AFTER SessionGuard: the role comes from
+ * the verified token, never from the client. Ledger checks the role again for
+ * its own admin endpoints; the Jaeger-backed routes rely on this guard alone.
+ */
+@Injectable()
+export class AdminGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const req = context.switchToHttp().getRequest<SessionRequest>();
+    if (req.user?.role !== 'admin') throw new ForbiddenException();
     return true;
   }
 }

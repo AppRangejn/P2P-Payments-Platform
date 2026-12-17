@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { ServiceTokenSigner } from '../auth/service-token-signer';
 import { Currency } from '../money/currencies';
 import { CircuitBreaker } from './circuit-breaker';
+import { injectTraceHeaders } from '../observability/trace-context';
 import {
   LedgerOutcome,
   breakerOpenFor,
@@ -152,6 +153,8 @@ export class LedgerClient {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${this.signer.sign(ctx.ownerId)}`,
           'X-Correlation-Id': ctx.correlationId,
+          // W3C trace context: the ledger span joins the saga step's trace.
+          ...injectTraceHeaders({}),
           ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
         },
         body: JSON.stringify(body),

@@ -193,6 +193,48 @@ describe('transfer saga (real Postgres + fake ledger)', () => {
     });
   });
 
+  describe('trace context (ADR 0008)', () => {
+    const TRACEPARENT =
+      '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01';
+
+    it('every saga event carries the creating request trace, though the worker has no request', async () => {
+      const res = await api(
+        t.baseUrl,
+        'POST',
+        '/transfers',
+        alice,
+        {
+          fromWalletId: randomUUID(),
+          toWalletIdentifier: 'bob@example.com',
+          amount: '50.00',
+          currency: 'USD',
+        },
+        { 'Idempotency-Key': randomUUID(), traceparent: TRACEPARENT },
+      );
+      const id = res.body.id as string;
+      await drain();
+
+      const rows = await t.sql.query(
+        'SELECT type, headers FROM outbox WHERE message_key = $1 ORDER BY id',
+        [id],
+      );
+      expect(rows.length).toBeGreaterThan(1);
+      for (const r of rows) {
+        expect(r.headers.traceparent).toBe(TRACEPARENT);
+      }
+    });
+
+    it('a transfer created without a trace context emits events without one', async () => {
+      const id = await create();
+      await drain();
+      const rows = await t.sql.query(
+        'SELECT headers FROM outbox WHERE message_key = $1',
+        [id],
+      );
+      for (const r of rows) expect(r.headers).not.toHaveProperty('traceparent');
+    });
+  });
+
   describe('failures before any money is held (nothing to undo)', () => {
     it('insufficient funds → FAILED, no release needed', async () => {
       ledger.reject.hold = 'INSUFFICIENT_FUNDS';

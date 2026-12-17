@@ -14,6 +14,8 @@ export interface TransferRow {
   idempotency_key: string;
   request_hash: string;
   correlation_id: string;
+  /** W3C trace context of the creating request (ADR 0008); null if untraced. */
+  traceparent?: string | null;
   from_wallet_id: string;
   to_identifier: string;
   amount_minor: string;

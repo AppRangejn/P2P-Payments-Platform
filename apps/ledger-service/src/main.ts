@@ -1,13 +1,22 @@
+// Tracing MUST be the first import: instrumentations patch http/pg/ioredis
+// when those modules are first required (ADR 0008).
+import { startTracing, stopTracing } from './observability/tracing';
+startTracing('ledger-service');
+
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  app.useLogger(app.get(Logger));
   // SIGTERM/SIGINT run onApplicationShutdown: the outbox relay finishes its
   // in-flight batch and flushes the Kafka producer before the process exits.
   app.enableShutdownHooks();
+  // Flush the last spans after Nest's own shutdown hooks have run.
+  process.once('beforeExit', () => void stopTracing());
   // Unknown fields are rejected, not silently dropped (`forbidNonWhitelisted`).
   app.useGlobalPipes(
     new ValidationPipe({
@@ -29,7 +38,6 @@ async function bootstrap() {
   }
   const port = process.env.PORT ?? 3001;
   await app.listen(port);
-  // eslint-disable-next-line no-console
-  console.log(`ledger-service listening on ${port}`);
+  app.get(Logger).log(`ledger-service listening on ${port}`);
 }
 bootstrap();

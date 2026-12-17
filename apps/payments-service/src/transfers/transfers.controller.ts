@@ -20,6 +20,7 @@ import { parseCorrelationId, parseIdempotencyKey } from '../common/idempotency';
 import { RATE_LIMITS, RateLimit } from '../rate-limit/rate-limit.policy';
 import { CreateTransferDto } from './dto/create-transfer.dto';
 import { TransfersService } from './transfers.service';
+import { currentTraceparent } from '../observability/trace-context';
 
 interface AuthenticatedRequest {
   user: AuthUser;
@@ -63,10 +64,13 @@ export class TransfersController {
       ownerId: req.user.userId,
       idempotencyKey: key,
       correlationId: correlation,
+      // The server span (when tracing is on) already continues a valid
+      // incoming traceparent; the header is the fallback when it is off.
       traceparent:
-        traceparent !== undefined && TRACEPARENT.test(traceparent)
+        currentTraceparent() ??
+        (traceparent !== undefined && TRACEPARENT.test(traceparent)
           ? traceparent
-          : undefined,
+          : undefined),
     });
     res.setHeader('Location', `/transfers/${transfer.id}`);
     if (replayed) res.setHeader('Idempotent-Replayed', 'true');

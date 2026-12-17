@@ -25,6 +25,8 @@ import {
   TransferRepository,
 } from './transfer-repository';
 import { isTerminal } from './transfer-state';
+import { sagaStepDuration, transfersFinished } from '../observability/metrics';
+import { withSpan } from '../observability/trace-context';
 
 /** Builds the risk policy from env strings (also used by tests). */
 export function riskPolicyFromEnv(cfg: {
@@ -113,6 +115,22 @@ export class SagaExecutor {
   }
 
   async runStep(t: SagaTransfer): Promise<SagaTransfer | undefined> {
+    // One span per step attempt, parented on the creating request's trace
+    // (stored traceparent), so the whole saga reads as one trace in Jaeger.
+    return withSpan(
+      `saga.${t.state}`,
+      t.traceparent,
+      {
+        'transfer.id': t.id,
+        'transfer.state': t.state,
+        'transfer.attempt': t.attempts + 1,
+        'correlation.id': t.correlation_id,
+      },
+      () => this.dispatch(t),
+    );
+  }
+
+  private async dispatch(t: SagaTransfer): Promise<SagaTransfer | undefined> {
     switch (t.state) {
       case 'CREATED':
         return this.riskCheck(t);
@@ -412,6 +430,16 @@ export class SagaExecutor {
       this.logger.warn(
         `transfer ${t.id}: lost the race at ${t.state} (version ${t.version}); result dropped`,
       );
+    } else {
+      // Only committed transitions are counted: a dropped result is not an
+      // outcome (the winner's write is).
+      if (step) {
+        sagaStepDuration.observe(
+          { step: step.step, outcome: step.outcome },
+          (finishedAt.getTime() - startedAt.getTime()) / 1000,
+        );
+      }
+      if (isTerminal(next.state)) transfersFinished.inc({ state: next.state });
     }
     return next;
   }

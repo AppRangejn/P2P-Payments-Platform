@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from './auth/auth.module';
+import { ObservabilityModule } from './observability/observability.module';
 import { WalletsModule } from './wallets/wallets.module';
 import { AdminModule } from './admin/admin.module';
 import { InternalModule } from './internal/internal.module';
@@ -30,6 +31,7 @@ import { postgresOptions } from './database/postgres-options';
         entities: [User, Wallet],
       }),
     }),
+    ObservabilityModule,
     AuthModule,
     WalletsModule,
     InternalModule,

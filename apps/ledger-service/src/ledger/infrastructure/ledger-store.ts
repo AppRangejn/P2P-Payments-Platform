@@ -35,6 +35,12 @@ import {
   UnitOfWork,
 } from '../application/unit-of-work';
 import { balanceChanged, OutboxMessage } from '../integration-events';
+import { currentTraceparent } from '../../observability/trace-context';
+
+function traceHeaders(): Record<string, string> {
+  const traceparent = currentTraceparent();
+  return traceparent ? { traceparent } : {};
+}
 
 export const LEDGER_OPTIONS = Symbol('LEDGER_OPTIONS');
 
@@ -538,9 +544,10 @@ export class LedgerStore {
     if (messages.length > 0) {
       await m.query(
         `INSERT INTO "outbox" ("event_id", "topic", "message_key", "type",
-                               "schema_version", "payload")
-         SELECT * FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[],
-                              $5::int[], $6::jsonb[])`,
+                               "schema_version", "payload", "headers")
+         SELECT *, $7::jsonb
+           FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[],
+                       $5::int[], $6::jsonb[])`,
         [
           messages.map((msg) => msg.eventId),
           messages.map((msg) => msg.topic),
@@ -548,6 +555,9 @@ export class LedgerStore {
           messages.map((msg) => msg.type),
           messages.map((msg) => msg.schemaVersion),
           messages.map((msg) => JSON.stringify(msg.payload)),
+          // Trace context of the ledger request that caused the change; the
+          // relay forwards it as a Kafka header so consumers join the trace.
+          JSON.stringify(traceHeaders()),
         ],
       );
     }

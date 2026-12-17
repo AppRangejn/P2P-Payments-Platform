@@ -64,6 +64,10 @@ describe('transfers API (real Postgres)', () => {
     expect(row.owner_id).toBe(ALICE);
     expect(row.amount_minor).toBe('1050'); // bigint, minor units
     expect(row.to_currency).toBe('EUR');
+    // Stored so the background saga can rejoin the request's trace (ADR 0008).
+    expect(row.traceparent).toBe(
+      '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01',
+    );
     expect(new Date(row.deadline_at).getTime()).toBeGreaterThan(Date.now());
 
     const [ev] = await t.sql.query(`SELECT * FROM outbox`);

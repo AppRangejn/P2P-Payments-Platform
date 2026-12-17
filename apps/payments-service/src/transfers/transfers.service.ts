@@ -146,9 +146,9 @@ export class TransfersService {
       `INSERT INTO transfers
          (id, owner_id, idempotency_key, request_hash, correlation_id,
           from_wallet_id, to_identifier, amount_minor, currency, to_currency,
-          deadline_at)
+          deadline_at, traceparent)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-               now() + ($11 * interval '1 second'))
+               now() + ($11 * interval '1 second'), $12)
        ON CONFLICT (owner_id, idempotency_key) DO NOTHING
        RETURNING *`,
       [
@@ -163,6 +163,7 @@ export class TransfersService {
         r.currency,
         r.toCurrency,
         deadlineSeconds,
+        ctx.traceparent ?? null,
       ],
     );
     return rows[0];

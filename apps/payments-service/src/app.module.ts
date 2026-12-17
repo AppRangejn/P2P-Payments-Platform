@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from './auth/auth.module';
+import { ObservabilityModule } from './observability/observability.module';
 import { validateEnv } from './config/env.validation';
 import { postgresOptions } from './database/postgres-options';
 import { OutboxModule } from './outbox/outbox.module';
@@ -26,6 +27,7 @@ import { TransfersModule } from './transfers/transfers.module';
         autoLoadEntities: true,
       }),
     }),
+    ObservabilityModule,
     AuthModule,
     TransfersModule,
     SagaModule,

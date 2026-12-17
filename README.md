@@ -962,3 +962,62 @@ PASSWORD,NAME}`. CI job `payments-integration` got a second Postgres service
 
 **Numbers.** Payments: unit 244, integration 77 (+10). Ledger unchanged
 (unit 210, integration 174).
+
+## Observability: traces, logs, metrics (step 6h)
+
+Spec §2/§4.3: one trace id from the HTTP request through the saga and the
+ledger into the Kafka event, JSON logs carrying it, and `/metrics`.
+
+**Stack and why.** OpenTelemetry SDK (OTLP/HTTP) exporting to Jaeger
+all-in-one (UI `http://localhost:16686`, in-memory storage), `pino` for logs,
+`prom-client` for metrics. It is vendor-neutral, needs one extra container, and
+Jaeger's query API is what the admin dashboard will read later. No OTel
+Collector yet (nothing to sample or fan out). The code lives in
+`src/observability/` of ledger-service and payments-service (duplicated, like
+all shared code here).
+
+**How the trace survives the background worker.**
+- Tracing is opt-in: it starts only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set
+  (compose sets it), otherwise all OTel calls are no-ops, so tests need no
+  collector.
+- `POST /transfers` stores the request's `traceparent` in the new nullable
+  column `transfers.traceparent` (migration `1766275200000`). A client-sent
+  valid `traceparent` is honoured (it becomes the parent of the server span).
+- Every saga step runs in a span `saga.<STATE>` parented on that stored value;
+  the ledger call injects `traceparent`, so ledger's spans are in the same trace.
+- Events carry it through Kafka in the outbox `headers` column (the relays
+  already forwarded stored headers): payments writes the active step's context,
+  ledger writes the context of the request that moved the money. Consumers
+  (notifications step) extract it. kafkajs auto-instrumentation is deliberately
+  not used: the relay publishes later, so the stored header is the right parent.
+- Logs: JSON with `service`, `trace_id`, `span_id`, `correlation_id`;
+  `Authorization` and cookies are redacted; request bodies and query strings are
+  never logged. `/health` and `/metrics` are not logged or traced.
+- Metrics at `GET /metrics`: process defaults, plus in payments
+  `saga_step_duration_seconds{step,outcome}` and
+  `transfers_finished_total{state}` (no user or wallet ids in labels).
+
+**Checked by hand** (compose, one transfer of 10.00 with a client
+`traceparent`): Jaeger shows one trace with payments `POST /transfers`, the
+`saga.*` steps and ledger's `POST` spans; the three Kafka messages of the
+transfer carry `traceparent` with the same trace id; the log line has the same
+`trace_id` and `authorization: [redacted]`; `/metrics` shows one `COMPLETED`.
+
+**Known limits.** `/metrics` shares the API port, so it is private only because
+compose binds ports to `127.0.0.1` (do not route it through a public ingress).
+Spans are not sampled and Jaeger loses them on restart. Transfers created
+before the migration start a fresh trace per step. notifications-service is an
+empty stub and is instrumented together with its consumers. No automated test
+asserts a trace across two processes (checked manually above); automated tests
+cover context storage, propagation into outbox headers, redaction and metrics.
+
+**Dependencies.** `nestjs-pino@4` (v5 needs Nest 11), `@opentelemetry/*` 0.303
+generation (the `api` peer must be `^1.10`); test-only: `sdk-trace`, `core`,
+`context-async-hooks`.
+
+**Changed existing tests.** `test/integration/transfers-api.int-spec.ts`
+(*creates a transfer…*) gained one assertion that `transfers.traceparent` is
+stored; nothing else was altered or weakened.
+
+**Numbers.** Payments: unit 251 (+7), integration 79 (+2). Ledger: unit 217
+(+7), integration 175 (+1).

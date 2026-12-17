@@ -6,6 +6,20 @@ import { formatMinor } from '../money/money';
 import { EVENTS_TOPIC } from '../transfers/transfers.service';
 import { TransferRow } from '../transfers/transfer-view';
 import { FailureReason, TransferState, isTerminal } from './transfer-state';
+import { currentTraceparent } from '../observability/trace-context';
+
+/**
+ * Kafka headers of a saga event. The active span (the saga step that caused
+ * the transition) is the parent the consumer should continue; the stored
+ * creation context is the fallback when the step runs untraced.
+ */
+function eventHeaders(row: TransferRow): Record<string, string> {
+  const traceparent = currentTraceparent() ?? row.traceparent ?? undefined;
+  return {
+    'correlation-id': row.correlation_id,
+    ...(traceparent ? { traceparent } : {}),
+  };
+}
 
 /**
  * TypeORM's raw `query()` returns `[rows, affectedCount]` for UPDATE/DELETE
@@ -223,7 +237,7 @@ export class TransferRepository {
         row.id,
         type,
         JSON.stringify(payload),
-        JSON.stringify({ 'correlation-id': row.correlation_id }),
+        JSON.stringify(eventHeaders(row)),
       ],
     );
   }

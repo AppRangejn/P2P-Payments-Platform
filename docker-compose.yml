@@ -158,12 +158,24 @@ services:
     network_mode: none
     restart: 'no'
 
+  # Trace backend (ADR 0008): receives OTLP/HTTP on 4318, UI + query API on
+  # 16686. In-memory storage: traces are lost on restart, fine for dev/demo.
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: 'true'
+      MEMORY_MAX_TRACES: '5000'
+    ports:
+      - '127.0.0.1:16686:16686'
+    restart: unless-stopped
+
   # ------------------------------------------------------------------ services
   ledger-service:
     build: ./apps/ledger-service
     env_file: ./apps/ledger-service/.env.example
     environment:
       DATABASE_HOST: ledger-db
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
       # Secret from the root .env (never from the app's .env.example).
       REDIS_PASSWORD: ${REDIS_PASSWORD:-dev-redis-password}
     # Only its own private key + the public keys (volume subpaths, read-only).
@@ -198,6 +210,7 @@ services:
     build: ./apps/payments-service
     env_file: ./apps/payments-service/.env.example
     environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
       # Secret from the root .env (never from the app's .env.example).
       REDIS_PASSWORD: ${REDIS_PASSWORD:-dev-redis-password}
     volumes:

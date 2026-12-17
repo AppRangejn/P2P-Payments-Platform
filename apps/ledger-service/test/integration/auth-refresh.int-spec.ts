@@ -62,4 +62,48 @@ describe('Refresh token rotation (integration, F4)', () => {
     ]);
     expect(results.map((r) => r.status).sort()).toEqual([201, 401]);
   });
+
+  it('logout revokes the refresh token and is idempotent', async () => {
+    const { refreshToken } = await register();
+    const out = () =>
+      api(t.baseUrl, 'POST', '/auth/logout', undefined, { refreshToken });
+    expect((await out()).status).toBe(204);
+    expect((await refresh(refreshToken)).status).toBe(401);
+    // Repeating it, or sending garbage, is not an error and not an oracle.
+    expect((await out()).status).toBe(204);
+    expect(
+      (
+        await api(t.baseUrl, 'POST', '/auth/logout', undefined, {
+          refreshToken: 'garbage',
+        })
+      ).status,
+    ).toBe(204);
+  });
+
+  it('a stale logout does not kill a newer session', async () => {
+    const { email, refreshToken: old } = await register();
+    const login = await api(t.baseUrl, 'POST', '/auth/login', undefined, {
+      email,
+      password: 'password123',
+    });
+    await api(t.baseUrl, 'POST', '/auth/logout', undefined, {
+      refreshToken: old,
+    });
+    expect((await refresh(login.body.refreshToken)).status).toBe(201);
+  });
+
+  it('treats emails case-insensitively (no look-alike accounts)', async () => {
+    const { email } = await register();
+    const upper = ' ' + email.toUpperCase() + ' ';
+    const dup = await api(t.baseUrl, 'POST', '/auth/register', undefined, {
+      email: upper,
+      password: 'password123',
+    });
+    expect(dup.status).toBe(409);
+    const login = await api(t.baseUrl, 'POST', '/auth/login', undefined, {
+      email: upper,
+      password: 'password123',
+    });
+    expect(login.status).toBe(201);
+  });
 });

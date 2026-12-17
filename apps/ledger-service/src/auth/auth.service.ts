@@ -24,6 +24,11 @@ interface TokenPair {
   refreshToken: string;
 }
 
+// Valid bcrypt hash (cost 10) of a random string: only used to equalise login
+// timing for unknown emails; it matches no real password.
+const DUMMY_PASSWORD_HASH =
+  '$2b$10$2iO0xOpTueCKH8aDy8/tGOyh0QdDD5rO.GeEF0iN/3G7qZVwu5.Hy';
+
 @Injectable()
 export class AuthService {
   constructor(
@@ -46,14 +51,42 @@ export class AuthService {
 
   async login(dto: LoginDto): Promise<TokenPair> {
     const user = await this.users.findOne({ where: { email: dto.email } });
-    if (!user) {
-      throw new UnauthorizedException('Невірний email або пароль');
-    }
-    const valid = await bcrypt.compare(dto.password, user.passwordHash);
-    if (!valid) {
+    // Always run one bcrypt comparison, even for an unknown email, so the
+    // response time does not reveal whether the account exists.
+    const valid = await bcrypt.compare(
+      dto.password,
+      user?.passwordHash ?? DUMMY_PASSWORD_HASH,
+    );
+    if (!user || !valid) {
       throw new UnauthorizedException('Невірний email або пароль');
     }
     return this.issueTokens(user);
+  }
+
+  /**
+   * Revokes the session's refresh token. Idempotent and silent: an invalid,
+   * expired or already rotated token is not an error (no oracle, and the
+   * caller wants to be logged out either way). The conditional UPDATE only
+   * clears the hash if it is still this token's, so a stale logout cannot
+   * kill a newer session.
+   */
+  async logout(refreshToken: string): Promise<void> {
+    let payload: { sub?: unknown };
+    try {
+      payload = this.jwt.verify(refreshToken, {
+        secret: this.keys.refreshSecret,
+        algorithms: [REFRESH_TOKEN.algorithm],
+        issuer: REFRESH_TOKEN.issuer,
+        audience: REFRESH_TOKEN.audience,
+      });
+    } catch {
+      return;
+    }
+    if (typeof payload.sub !== 'string') return;
+    await this.users.update(
+      { id: payload.sub, refreshTokenHash: refreshTokenHash(refreshToken) },
+      { refreshTokenHash: null },
+    );
   }
 
   async refresh(refreshToken: string): Promise<TokenPair> {

@@ -196,6 +196,7 @@ export async function createTestApp(
               RETENTION_INTERVAL_MS: '0',
               WS_AUTH_TIMEOUT_MS: '1500',
               WS_ALLOWED_ORIGINS: 'https://app.example',
+              WS_TOKEN_AUTH_ENABLED: 'true',
               ...(options.redis
                 ? {
                     REDIS_HOST: redis.host,

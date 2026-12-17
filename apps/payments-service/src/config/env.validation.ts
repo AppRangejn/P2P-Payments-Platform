@@ -175,7 +175,7 @@ export class EnvironmentVariables {
   /** Static FX table, e.g. "USD/UAH=41.25,UAH/USD=0.0242". */
   @IsString()
   FX_RATES: string =
-    'USD/UAH=41.25,UAH/USD=0.0242,USD/EUR=0.92,EUR/USD=1.087,EUR/UAH=44.8,UAH/EUR=0.0223';
+    'USD/UAH=41.25,UAH/USD=0.0242,USD/EUR=0.92,EUR/USD=1.086,EUR/UAH=44.8,UAH/EUR=0.0223';
 
   @IsInt()
   @Min(5)

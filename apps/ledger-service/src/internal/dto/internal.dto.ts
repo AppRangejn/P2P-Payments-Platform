@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsEmail,
   IsIn,
@@ -36,13 +36,19 @@ const presentUnlessUndefined = ValidateIf(
 
 /** Exactly one of `userId` / `email` (checked in the service). */
 export class ResolveAccountDto {
-  @ApiPropertyOptional({ format: 'uuid', description: 'Exactly one of userId / email' })
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Exactly one of userId / email',
+  })
   @presentUnlessUndefined
   @IsUUID()
   userId?: string;
 
   @ApiPropertyOptional({ example: 'bob@example.com' })
   @presentUnlessUndefined
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim().toLowerCase() : value,
+  )
   @IsEmail()
   @MaxLength(254)
   email?: string;
@@ -73,7 +79,10 @@ export class PlaceHoldDto extends AmountDto {
   expiresInSeconds: number;
 
   /** Business reference, e.g. the transfer id. Stored in the event. */
-  @ApiProperty({ example: 'transfer:7f1c', description: 'Business reference, e.g. the transfer id' })
+  @ApiProperty({
+    example: 'transfer:7f1c',
+    description: 'Business reference, e.g. the transfer id',
+  })
   @IsString()
   @Matches(/^[A-Za-z0-9_.:-]{1,128}$/)
   reference: string;

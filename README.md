@@ -350,7 +350,8 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
   work):
   - one refresh token per user, so a login on a second device ends the first
     one's refresh;
-  - no logout endpoint yet;
+  - logout: `POST /auth/logout` revokes the presented refresh token (idempotent, silent for invalid tokens; a stale
+    token cannot kill a newer session);
   - no reuse detection. A rotated token that comes back only gets 401; it
     does not revoke the whole session (OAuth security BCP §4.14).
 
@@ -412,6 +413,27 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
   and all assertions are unchanged.
 
 ### Noticed, not part of the planted issues (handled in later work)
+
+- **Full-project audit (final pass).** Fixed: (1) the default FX table had a
+  risk-free cycle (`USD/EUR=0.92` x `EUR/USD=1.087` = 1.00004, a user could loop
+  their own wallets and drain the FX accounts): `EUR/USD` is now `1.086` and
+  `StaticRateProvider` refuses any table with a 2- or 3-currency cycle whose
+  product exceeds 1 (exact rational check; tests in `fx-risk.spec.ts`);
+  (2) logout did not revoke the refresh token: new `POST /auth/logout` in
+  ledger, called by the BFF (tests: `auth-refresh.int-spec.ts`, `session.int-spec.ts`);
+  (3) emails were case-sensitive (look-alike accounts): DTOs lower-case and trim,
+  migration `LowercaseUserEmails` lower-cases existing rows (fails loudly on a
+  case-only duplicate instead of merging); (4) login skipped bcrypt for unknown
+  emails (timing oracle): a dummy hash is always compared; (5) raw-token
+  WebSocket login was on when `WS_TOKEN_AUTH_ENABLED` was unset: now off unless
+  `true`. Changed existing tests: `rate-limit.spec.ts` (AuthController now has
+  a `logout` route), `realtime.server.spec.ts` and notifications
+  `integration/helpers.ts` (enable raw-token login explicitly, they test that path).
+  Not fixed, accepted: a `placeHold` whose answer is lost and still commits in
+  ledger after the saga already released and wrote FAILED leaves a hold until it
+  expires (`HOLD_EXPIRES_SECONDS`, no money lost); `deposit`/`withdraw` keep the
+  starter's optional `Idempotency-Key`; `npm audit` reports advisories in
+  Next 14.2.35 (fix needs a major upgrade) and in transitive Nest 10 deps.
 
 - `getOrCreateForUser` can create duplicate wallets for one user and currency
   under concurrency (no unique `(ownerId, currency)` constraint). **Fixed in
@@ -1341,8 +1363,8 @@ with fake upstreams (login/refresh/logout cookies, wrong credentials, per-accoun
 key passed through, lost answer retried with the same key, no retry without a key, IDOR attempts,
 partial overview, correlation id handling).
 
-**Known limits.** Logout clears the cookies but ledger has no revoke endpoint, so a copied refresh token
-stays usable until it is rotated or expires; the per-account login limit also counts successful logins, so
+**Known limits.** Logout clears the cookies and revokes the refresh token in ledger (best effort: if ledger is
+down the cookies are still cleared and the token expires on its own); the per-account login limit also counts successful logins, so
 an attacker can keep one account's logins throttled (accepted against password guessing); behind a reverse
 proxy `TRUST_PROXY_HOPS` must be set or all clients share one IP bucket; Swagger is on in compose (loopback
 only), off by default in production; limits are fixed windows and
@@ -1362,7 +1384,7 @@ user) returns `{ticket, expiresAt, url}`. The ticket is an ES256 JWT signed by t
 then consumes the `jti` with Redis `SET NX EX`: a replayed ticket (also against another instance) is refused with
 close code 4401, and if Redis is down the connection is refused (fails closed). The socket is closed when the
 user's session would expire; after a refresh the client asks for a new ticket. The old
-`{"type":"auth","token":...}` login still works unless `WS_TOKEN_AUTH_ENABLED=false` (compose sets it to false);
+`{"type":"auth","token":...}` login is off unless `WS_TOKEN_AUTH_ENABLED=true` (default off; production refuses true);
 it is removed once the frontend uses tickets.
 
 **Admin routes** (session -> admin role -> 30/min per admin; 401 / 403 otherwise): `GET /admin/wallets/:id/events`
@@ -1598,9 +1620,9 @@ test: each item is either untested or deliberately accepted.
 - Ledger's upcaster registry is empty (all event types are v1); the mechanism is only unit-tested.
 
 **BFF, frontend, API docs**
-- Logout cannot revoke the refresh token (stateless rotation only); the per-account login limit also counts
+- The per-account login limit also counts
   successful logins; the breaker's 503 carries no `Retry-After`. The legacy raw-token WebSocket login still exists in
-  notifications behind `WS_TOKEN_AUTH_ENABLED` (off in compose, refused in production), unused by the UI.
+  notifications behind `WS_TOKEN_AUTH_ENABLED` (off by default, refused in production), unused by the UI.
 - Safari rejects `Secure` cookies on `http://localhost`. Production needs https/wss.
 - No Playwright suite in CI; the headless-Chrome run of the Split Bill flow is manual and not in the repository.
   Not clicked through in the UI: paying the last share to `SETTLED`, custom-amount mode, the unknown-outcome retry

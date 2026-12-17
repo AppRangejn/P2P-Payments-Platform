@@ -92,7 +92,7 @@ export class RealtimeServer
     this.maxMessages = Number(config.get('WS_MAX_MESSAGES_PER_10S') ?? 20);
     this.heartbeatMs = Number(config.get('WS_HEARTBEAT_MS') ?? 30000);
     this.pageSize = Number(config.get('FEED_MAX_PAGE') ?? 100);
-    this.tokenAuthEnabled = config.get('WS_TOKEN_AUTH_ENABLED') !== 'false';
+    this.tokenAuthEnabled = config.get('WS_TOKEN_AUTH_ENABLED') === 'true';
   }
 
   onApplicationBootstrap(): void {
@@ -316,7 +316,7 @@ export class RealtimeServer
   /**
    * A ticket is verified, then CONSUMED (single use, shared through Redis)
    * before the socket is trusted; consuming fails closed. The legacy access
-   * token path stays only while WS_TOKEN_AUTH_ENABLED is not 'false'.
+   * token path is off unless WS_TOKEN_AUTH_ENABLED='true'.
    */
   private async verifyCredential(
     msg: { ticket: string } | { token: string },

@@ -59,6 +59,8 @@ describe('RealtimeServer (WebSocket)', () => {
         WS_HEARTBEAT_MS: 60000,
         FEED_MAX_PAGE: 2,
         WS_ALLOWED_ORIGINS: 'https://app.example',
+        // Raw-token login is off by default; most tests exercise it explicitly.
+        WS_TOKEN_AUTH_ENABLED: 'true',
         ...config,
       }),
       new AccessTokenVerifier(issuer.keys),

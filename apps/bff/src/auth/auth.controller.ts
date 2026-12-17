@@ -131,10 +131,29 @@ export class AuthController {
 
   @Post('logout')
   @HttpCode(204)
-  @ApiOperation({ summary: 'End the session (clears both cookies)' })
-  logout(@Res({ passthrough: true }) res: Response): void {
-    // Tokens are stateless apart from ledger's rotating refresh hash; the
-    // refresh cookie is gone from the browser and the access token expires.
+  @ApiOperation({
+    summary: 'End the session: revoke the refresh token and clear the cookies',
+  })
+  async logout(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<void> {
+    const refreshToken = parseCookies(req.headers.cookie)[REFRESH_COOKIE];
+    // Best effort: the browser is logged out either way (cookies cleared
+    // below), but when ledger is reachable the refresh token is also revoked
+    // server-side, so a copy that leaked stays useless.
+    if (refreshToken) {
+      try {
+        await this.upstreams.ledger.request({
+          method: 'POST',
+          path: '/auth/logout',
+          body: { refreshToken },
+          correlationId: correlationOf(req),
+        });
+      } catch {
+        // Ledger down: nothing more to do; the token still expires on its own.
+      }
+    }
     clearSessionCookies(res, this.secure);
   }
 

@@ -38,6 +38,7 @@ export class StaticRateProvider implements FxQuoteProvider {
         throw new Error(`Invalid FX rate entry: ${pair}`);
       }
     }
+    assertNoArbitrage(rates);
   }
 
   quote(
@@ -61,5 +62,50 @@ export class StaticRateProvider implements FxQuoteProvider {
       creditMinor,
       expiresAt: new Date(now.getTime() + this.ttlSeconds * 1000),
     };
+  }
+}
+
+/** Decimal rate string -> exact [numerator, denominator] pair. */
+function toFraction(rate: string): [bigint, bigint] {
+  const [whole, frac = ''] = rate.split('.');
+  return [BigInt(whole + frac), 10n ** BigInt(frac.length)];
+}
+
+/**
+ * Refuses a rate table where converting through a cycle (A->B->A or
+ * A->B->C->A) returns more than it started with. Without a spread such a cycle
+ * lets a user loop their own wallets and drain the system FX accounts.
+ * Exact rational arithmetic; product of rates must be <= 1.
+ */
+export function assertNoArbitrage(
+  rates: Readonly<Record<string, string>>,
+): void {
+  const edges = new Map<string, [bigint, bigint]>();
+  const nodes = new Set<string>();
+  for (const [pair, rate] of Object.entries(rates)) {
+    edges.set(pair, toFraction(rate));
+    const [a, b] = pair.split('/');
+    nodes.add(a);
+    nodes.add(b);
+  }
+  const rate = (a: string, b: string) => edges.get(`${a}/${b}`);
+  for (const a of nodes) {
+    for (const b of nodes) {
+      if (a === b) continue;
+      const ab = rate(a, b);
+      if (!ab) continue;
+      const ba = rate(b, a);
+      if (ba && ab[0] * ba[0] > ab[1] * ba[1]) {
+        throw new Error(`FX arbitrage cycle ${a}->${b}->${a}`);
+      }
+      for (const c of nodes) {
+        if (c === a || c === b) continue;
+        const bc = rate(b, c);
+        const ca = rate(c, a);
+        if (bc && ca && ab[0] * bc[0] * ca[0] > ab[1] * bc[1] * ca[1]) {
+          throw new Error(`FX arbitrage cycle ${a}->${b}->${c}->${a}`);
+        }
+      }
+    }
   }
 }

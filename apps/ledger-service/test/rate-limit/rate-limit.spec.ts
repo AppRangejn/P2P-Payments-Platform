@@ -50,7 +50,7 @@ describe('rate-limit coverage', () => {
 
   it('every AuthController route declares a policy (incl. refresh)', () => {
     const names = routes(AuthController.prototype);
-    expect(names.sort()).toEqual(['login', 'refresh', 'register']);
+    expect(names.sort()).toEqual(['login', 'logout', 'refresh', 'register']);
     for (const n of names) {
       const declared = Reflect.getMetadata(
         RATE_LIMIT_NAMES,

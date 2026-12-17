@@ -132,6 +132,33 @@ describe('BFF session (integration)', () => {
     const res = await h.http().post('/auth/logout').set(CSRF).send();
     expect(res.status).toBe(204);
     expect(setCookies(res)).toHaveLength(2);
+    expect(h.ledger.requests).toHaveLength(0);
+  });
+
+  it('logout revokes the refresh token in ledger and still clears cookies if ledger fails', async () => {
+    const pair = tokenPair();
+    h.ledger.reply(() => ({ status: 204, body: undefined }));
+    const ok = await h
+      .http()
+      .post('/auth/logout')
+      .set(CSRF)
+      .set('Cookie', `bff_rt=${encodeURIComponent(pair.refreshToken)}`)
+      .send();
+    expect(ok.status).toBe(204);
+    expect(h.ledger.requests[0].url).toBe('/auth/logout');
+    expect(h.ledger.requests[0].body).toEqual({
+      refreshToken: pair.refreshToken,
+    });
+
+    h.ledger.reply(() => ({ status: 503, body: { message: 'down' } }));
+    const down = await h
+      .http()
+      .post('/auth/logout')
+      .set(CSRF)
+      .set('Cookie', `bff_rt=${encodeURIComponent(pair.refreshToken)}`)
+      .send();
+    expect(down.status).toBe(204);
+    expect(setCookies(down)).toHaveLength(2);
   });
 
   it('GET /auth/session: 200 with a valid cookie, 401 without or with a forged one', async () => {

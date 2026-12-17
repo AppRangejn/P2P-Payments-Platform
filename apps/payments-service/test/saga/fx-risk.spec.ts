@@ -44,6 +44,36 @@ describe('StaticRateProvider', () => {
     expect(() => new StaticRateProvider({ 'USD/UAH': '4e1' }, 60)).toThrow();
   });
 
+  it('rejects a rate table with an arbitrage cycle', () => {
+    expect(
+      () =>
+        new StaticRateProvider({ 'USD/EUR': '0.92', 'EUR/USD': '1.087' }, 60),
+    ).toThrow(/arbitrage/);
+    expect(
+      () =>
+        new StaticRateProvider(
+          { 'USD/UAH': '41', 'UAH/EUR': '0.0233', 'EUR/USD': '1.05' },
+          60,
+        ),
+    ).toThrow(/arbitrage/);
+    expect(
+      () =>
+        new StaticRateProvider({ 'USD/EUR': '0.92', 'EUR/USD': '1.086' }, 60),
+    ).not.toThrow();
+  });
+
+  it('accepts the default rate table', () => {
+    expect(
+      () =>
+        new StaticRateProvider(
+          parseFxRates(
+            'USD/UAH=41.25,UAH/USD=0.0242,USD/EUR=0.92,EUR/USD=1.086,EUR/UAH=44.8,UAH/EUR=0.0223',
+          ),
+          60,
+        ),
+    ).not.toThrow();
+  });
+
   it('parses the env format', () => {
     expect(parseFxRates('USD/UAH=41.25, EUR/USD=1.087')).toEqual({
       'USD/UAH': '41.25',

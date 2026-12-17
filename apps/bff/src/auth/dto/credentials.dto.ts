@@ -1,10 +1,10 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
+import { MaxBytes } from './max-bytes';
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
-import { MaxBytes } from './max-bytes';
 
 export class LoginDto {
   @ApiProperty({ example: 'alice@example.com' })

@@ -13,6 +13,7 @@ import { ACCESS_TOKEN } from '../../src/auth/token-keys';
 import { postgresOptions } from '../../src/database/postgres-options';
 import { validateEnv } from '../../src/config/env.validation';
 import { SagaModule } from '../../src/saga/saga.module';
+import { SplitModule } from '../../src/split/split.module';
 import { TransfersModule } from '../../src/transfers/transfers.module';
 
 /**
@@ -98,7 +99,7 @@ export interface TestApp {
   app: INestApplication;
   baseUrl: string;
   /** Signs a user access token like ledger would (ES256, pinned iss/aud). */
-  tokenFor(userId: string, role?: string): string;
+  tokenFor(userId: string, role?: string, email?: string): string;
   /** Direct SQL access to the test database. */
   sql: DataSource;
   close(): Promise<void>;
@@ -186,6 +187,8 @@ export async function createTestApp(
               SERVICE_TOKEN_PRIVATE_KEY_FILE:
                 process.env.SERVICE_TOKEN_PRIVATE_KEY_FILE,
               WORKER_ENABLED: 'false',
+              // Tests call the reminder job's tick() themselves.
+              SPLIT_REMINDERS_ENABLED: 'false',
               // Tests drive the relay themselves (or not at all).
               OUTBOX_RELAY_INTERVAL_MS: '0',
               RETENTION_INTERVAL_MS: '0',
@@ -199,6 +202,7 @@ export async function createTestApp(
         ],
       }),
       TransfersModule,
+      ...(options.saga ? [SplitModule] : []),
       ...(options.saga ? [SagaModule] : []),
     ],
   })
@@ -228,19 +232,16 @@ export async function createTestApp(
     app,
     baseUrl: await app.getUrl(),
     sql,
-    tokenFor: (userId, role = 'user') =>
-      jwt.sign(
-        { role },
-        {
-          privateKey: privatePem,
-          algorithm: ACCESS_TOKEN.algorithm,
-          issuer: ACCESS_TOKEN.issuer,
-          audience: ACCESS_TOKEN.audience,
-          subject: userId,
-          expiresIn: 300,
-          keyid: access.kid,
-        },
-      ),
+    tokenFor: (userId, role = 'user', email) =>
+      jwt.sign(email ? { role, email } : { role }, {
+        privateKey: privatePem,
+        algorithm: ACCESS_TOKEN.algorithm,
+        issuer: ACCESS_TOKEN.issuer,
+        audience: ACCESS_TOKEN.audience,
+        subject: userId,
+        expiresIn: 300,
+        keyid: access.kid,
+      }),
     close: async () => {
       await sql.destroy();
       await app.close();

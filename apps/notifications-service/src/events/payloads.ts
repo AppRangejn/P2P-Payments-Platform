@@ -62,6 +62,40 @@ export interface BalanceChangedPayload {
   streamVersion: number;
 }
 
+/** ISO-8601 instant as `Date#toISOString` writes it. */
+const ISO_INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/;
+const MAX_SPLIT_SHARES = 20;
+
+export interface SplitBillCreatedPayload {
+  billId: string;
+  initiatorId: string;
+  currency: string;
+  total: string;
+  dueAt: string | null;
+  shares: Array<{ shareId: string; userId: string; amount: string }>;
+}
+
+export interface SplitSharePaidPayload {
+  billId: string;
+  shareId: string;
+  initiatorId: string;
+  participantUserId: string;
+  amount: string;
+  currency: string;
+}
+
+export interface SplitBillSettledPayload {
+  billId: string;
+  initiatorId: string;
+  total: string;
+  currency: string;
+}
+
+export interface SplitShareOverduePayload extends SplitSharePaidPayload {
+  dueAt: string;
+  reminderNumber: number;
+}
+
 function bad(what: string): never {
   throw new PermanentError(`invalid payload: ${what}`, 'invalid_payload');
 }
@@ -163,5 +197,75 @@ export function parseBalanceChanged(
     heldMinor: pattern(p, 'heldMinor', MINOR_RE),
     availableMinor: pattern(p, 'availableMinor', MINOR_RE),
     streamVersion: version,
+  };
+}
+
+export function parseSplitBillCreated(
+  p: Record<string, unknown>,
+): SplitBillCreatedPayload {
+  const shares = p.shares;
+  if (
+    !Array.isArray(shares) ||
+    shares.length < 1 ||
+    shares.length > MAX_SPLIT_SHARES
+  ) {
+    bad('shares');
+  }
+  const dueAt = p.dueAt;
+  if (dueAt !== null && dueAt !== undefined) {
+    if (typeof dueAt !== 'string' || !ISO_INSTANT_RE.test(dueAt)) bad('dueAt');
+  }
+  return {
+    billId: uuid(p, 'billId'),
+    initiatorId: uuid(p, 'initiatorId'),
+    currency: pattern(p, 'currency', CURRENCY_RE),
+    total: pattern(p, 'total', DECIMAL_RE),
+    dueAt: typeof dueAt === 'string' ? dueAt : null,
+    shares: shares.map((s: unknown) => {
+      if (!isRecord(s)) bad('shares');
+      return {
+        shareId: uuid(s, 'shareId'),
+        userId: uuid(s, 'userId'),
+        amount: pattern(s, 'amount', DECIMAL_RE),
+      };
+    }),
+  };
+}
+
+export function parseSplitSharePaid(
+  p: Record<string, unknown>,
+): SplitSharePaidPayload {
+  return {
+    billId: uuid(p, 'billId'),
+    shareId: uuid(p, 'shareId'),
+    initiatorId: uuid(p, 'initiatorId'),
+    participantUserId: uuid(p, 'participantUserId'),
+    amount: pattern(p, 'amount', DECIMAL_RE),
+    currency: pattern(p, 'currency', CURRENCY_RE),
+  };
+}
+
+export function parseSplitBillSettled(
+  p: Record<string, unknown>,
+): SplitBillSettledPayload {
+  return {
+    billId: uuid(p, 'billId'),
+    initiatorId: uuid(p, 'initiatorId'),
+    total: pattern(p, 'total', DECIMAL_RE),
+    currency: pattern(p, 'currency', CURRENCY_RE),
+  };
+}
+
+export function parseSplitShareOverdue(
+  p: Record<string, unknown>,
+): SplitShareOverduePayload {
+  const n = p.reminderNumber;
+  if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 1 || n > 1000) {
+    bad('reminderNumber');
+  }
+  return {
+    ...parseSplitSharePaid(p),
+    dueAt: pattern(p, 'dueAt', ISO_INSTANT_RE),
+    reminderNumber: n,
   };
 }

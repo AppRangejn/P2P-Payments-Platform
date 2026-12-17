@@ -400,4 +400,93 @@ describe('transfers end to end (payments + real ledger-service)', () => {
       await expectBooksConsistent();
     });
   });
+
+  describe('split bill (real ledger resolves participants and moves the money)', () => {
+    it('two participants pay their shares: bill SETTLED, initiator credited exactly the total, books consistent', async () => {
+      const alice = await ledger.register('alice');
+      const bob = await ledger.register('bob');
+      const carol = await ledger.register('carol');
+      const aliceWallet = await ledger.wallet(alice, 'USD');
+      const bobWallet = await ledger.wallet(bob, 'USD', '100');
+      const carolWallet = await ledger.wallet(carol, 'USD', '100');
+
+      await t.sql.query('TRUNCATE split_shares, split_bills CASCADE');
+      const made = await api(
+        t.baseUrl,
+        'POST',
+        '/split-bills',
+        alice.token,
+        {
+          currency: 'USD',
+          total: '90.01',
+          participants: [{ email: bob.email }, { email: carol.email }],
+        },
+        { 'Idempotency-Key': randomUUID() },
+      );
+      expect(made.status).toBe(201);
+      expect(made.body.shares.map((x: any) => x.amount)).toEqual([
+        '45.01',
+        '45.00',
+      ]);
+
+      const payOf = async (user: LedgerUser, wallet: string) => {
+        const share = (
+          await api(
+            t.baseUrl,
+            'GET',
+            `/split-bills/${made.body.id}`,
+            user.token,
+          )
+        ).body.shares[0];
+        const res = await api(
+          t.baseUrl,
+          'POST',
+          `/split-bills/${made.body.id}/shares/${share.id}/pay`,
+          user.token,
+          { fromWalletId: wallet },
+          { 'Idempotency-Key': randomUUID() },
+        );
+        expect(res.status).toBe(202);
+      };
+      await payOf(bob, bobWallet);
+      await drain();
+      expect(
+        (
+          await api(
+            t.baseUrl,
+            'GET',
+            `/split-bills/${made.body.id}`,
+            alice.token,
+          )
+        ).body,
+      ).toMatchObject({ status: 'PARTIALLY_PAID', paid: '45.01' });
+
+      await payOf(carol, carolWallet);
+      await drain();
+      expect(
+        (
+          await api(
+            t.baseUrl,
+            'GET',
+            `/split-bills/${made.body.id}`,
+            alice.token,
+          )
+        ).body,
+      ).toMatchObject({ status: 'SETTLED', paid: '90.01', paidCount: 2 });
+
+      expect(await ledger.balance(alice, aliceWallet)).toEqual({
+        balance: '90.01',
+        available: '90.01',
+      });
+      expect(await ledger.balance(bob, bobWallet)).toEqual({
+        balance: '54.99',
+        available: '54.99',
+      });
+      expect(await ledger.balance(carol, carolWallet)).toEqual({
+        balance: '55.00',
+        available: '55.00',
+      });
+      await expectBooksConsistent();
+    });
+  });
 });

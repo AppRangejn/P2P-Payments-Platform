@@ -57,6 +57,14 @@ export const POLICIES = {
       { by: 'ip', limit: 60, windowMs: MINUTE },
     ],
   },
+  createSplitBill: {
+    name: 'create_split_bill',
+    // Each participant email is resolved upstream: keep probing cheap to stop.
+    rules: [
+      { by: 'user', limit: 10, windowMs: MINUTE },
+      { by: 'ip', limit: 30, windowMs: MINUTE },
+    ],
+  },
   money: {
     name: 'money',
     rules: [{ by: 'user', limit: 30, windowMs: MINUTE }],

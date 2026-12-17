@@ -17,6 +17,7 @@ import {
   ticketKeyFromConfig,
 } from './realtime/ticket.signer';
 import { RateLimitModule } from './rate-limit/rate-limit.module';
+import { SplitBillsController } from './split-bills/split-bills.controller';
 import { TransfersController } from './transfers/transfers.controller';
 import { WalletsController } from './wallets/wallets.controller';
 
@@ -31,6 +32,7 @@ import { WalletsController } from './wallets/wallets.controller';
     HealthController,
     WalletsController,
     TransfersController,
+    SplitBillsController,
     ActivityController,
     OverviewController,
     RealtimeController,

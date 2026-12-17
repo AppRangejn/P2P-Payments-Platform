@@ -21,6 +21,7 @@ const item = (id: string): ActivityItemView => ({
   id,
   type: 'transfer.completed',
   transferId: USER_C,
+  billId: null,
   payload: {},
   occurredAt: '2026-12-17T10:00:00.000Z',
 });

@@ -6,6 +6,11 @@ export const ACTIVITY_TYPES = [
   'transfer.completed',
   'transfer.failed',
   'transfer.received',
+  // Split Bill (ADR 0013): the subject is a bill, not a transfer.
+  'split.requested',
+  'split.paid',
+  'split.settled',
+  'split.overdue',
 ] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
 
@@ -14,7 +19,10 @@ export interface ActivityItemView {
   /** bigserial as a decimal string (never a JS number). */
   id: string;
   type: ActivityType;
-  transferId: string;
+  /** Set for transfer.* items, null for split.* items. */
+  transferId: string | null;
+  /** Set for split.* items, null for transfer.* items. */
+  billId: string | null;
   payload: Record<string, unknown>;
   occurredAt: string;
 }

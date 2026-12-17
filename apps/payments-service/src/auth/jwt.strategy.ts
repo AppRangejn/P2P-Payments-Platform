@@ -13,11 +13,14 @@ import {
 export interface AuthUser {
   userId: string;
   role: string;
+  /** Verified `email` claim; absent in tokens that do not carry it. */
+  email?: string;
 }
 
 interface JwtPayload {
   sub?: unknown;
   role?: unknown;
+  email?: unknown;
   exp?: unknown;
 }
 
@@ -62,6 +65,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     ) {
       throw new UnauthorizedException();
     }
-    return { userId: payload.sub.toLowerCase(), role: payload.role };
+    const email =
+      typeof payload.email === 'string' &&
+      payload.email.length > 0 &&
+      payload.email.length <= 254
+        ? payload.email
+        : undefined;
+    return { userId: payload.sub.toLowerCase(), role: payload.role, email };
   }
 }

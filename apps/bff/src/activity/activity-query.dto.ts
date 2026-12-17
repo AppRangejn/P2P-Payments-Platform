@@ -6,6 +6,10 @@ export const ACTIVITY_TYPES = [
   'transfer.completed',
   'transfer.failed',
   'transfer.received',
+  'split.requested',
+  'split.paid',
+  'split.settled',
+  'split.overdue',
 ] as const;
 
 const CURSOR = /^\d{1,18}$/;

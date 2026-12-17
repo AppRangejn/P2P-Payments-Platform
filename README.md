@@ -18,7 +18,7 @@
   працюють (крок 6c), але саму сагу (виконання кроків, виклики ledger,
   компенсація) ще не реалізовано: перекази лишаються в `CREATED`.
 - `apps/notifications-service` — порожній Nest-проєкт, лише `/health`.
-- Split-рахунки (бекенд і UI).
+- Split-рахунки: бекенд готовий (розділ «Split Bill: backend (step 9)»), UI ще ні.
 
 ## Запуск
 
@@ -1297,3 +1297,73 @@ box while the rest of the page still works (and the BFF breaker needs its cool-d
 ticket endpoint during repeated reconnects led to the 15 s minimum wait. Not covered: Safari (Secure cookies on http),
 a Playwright suite in CI, Split Bill (no backend yet).
 
+## Split Bill: backend (step 9)
+
+Spec §4.2. Reasoning: ADR 0013 (a bill is bookkeeping over ordinary transfers). UI is not done yet.
+
+**API (payments, behind the BFF with the same paths; session cookie + `X-Requested-With: bff`).**
+
+| Method and path | Notes |
+|---|---|
+| `POST /split-bills` | `Idempotency-Key` required. Body `{currency, total?, title?, dueAt?, participants:[{email, amount?}]}`. Equal split when no participant has `amount` (then `total` is required); custom shares when all have it (`total` optional, must equal the sum). 201, replay 200 + `Idempotent-Replayed`, other body with the same key 422. |
+| `GET /split-bills?role=&limit=&cursor=` | My bills (initiator and/or participant), keyset-paged, newest first. |
+| `GET /split-bills/:id` | Initiator: all shares. Participant: the bill and only their own share. Others: 404. |
+| `POST /split-bills/:id/shares/:shareId/pay` | `Idempotency-Key` required, body `{fromWalletId}`. Starts a normal transfer to the initiator (202 + `Location: /transfers/:id`); follow it with polling or the WebSocket. 409 if the share is paid or being paid. |
+
+No existing API changed (breaking changes: none). Additive: `GET /activity` knows four new `type` values
+(`split.requested|paid|settled|overdue`) and items carry `billId` (null for transfer items; `transferId` is null for
+split items).
+
+**Rules.** Amounts are integer minor units; shares always add up to the total. Rounding rule of the equal split:
+`base = total / n`, the first `total % n` participants (in the order given) get +1 minor unit, e.g. 100.00 / 3 =
+33.34 + 33.33 + 33.33. At most 20 participants; the initiator cannot be a participant; duplicate emails are refused;
+one currency per bill, paid from a wallet in that currency. Participants are resolved in ledger when the bill is
+created (unknown email: 422 for the whole bill; ledger down: 503, retry with the same key).
+
+**Status.** `PENDING` (nothing paid) -> `PARTIALLY_PAID` -> `SETTLED`, computed in the same transaction in which the
+saga writes the share's transfer as COMPLETED. Invariant (tested in SQL): a share is PAID if and only if exactly one
+COMPLETED transfer of the same amount exists for it, and there is never more than one non-failed transfer per share
+(partial unique index). A failed payment leaves the share unpaid and payable again.
+
+**Overdue reminders.** Optional `dueAt`. A background worker emits `SplitShareOverdue` for each unpaid share at `dueAt`,
+then every `SPLIT_REMINDER_INTERVAL_HOURS` (24), at most `SPLIT_REMINDER_MAX` (3) times; `SPLIT_REMINDERS_ENABLED`,
+`SPLIT_REMINDER_POLL_MS`, `SPLIT_REMINDER_BATCH` are the other knobs (payments `.env.example`). Notifications stores a
+feed item and pushes it live to the participant (the initiator is told once, on the first reminder).
+
+**Event contracts** (`payments.events.v1`, schemaVersion 1, ids and amounts only): `SplitBillCreated {billId,
+initiatorId, currency, total, dueAt, shares[{shareId,userId,amount}]}`, `SplitSharePaid {billId, shareId, initiatorId,
+participantUserId, amount, currency}`, `SplitBillSettled {billId, initiatorId, total, currency}`, `SplitShareOverdue
+{... , dueAt, reminderNumber}`.
+
+**Changed existing code and tests.** `TransfersService.create` now delegates to `createInTx` (same behaviour);
+`hashTransferRequest` takes an optional share id (plain transfers hash as before); `TransferRepository.apply` calls
+the settlement hook for transfers that belong to a share; the access-token strategy keeps the verified `email` claim;
+test helper `tokenFor` accepts an email. One existing test fixture changed: `realtime.server.spec.ts` (notifications)
+gained `billId: null` in its feed item (new field, assertions unchanged).
+
+**Tests.** Payments unit: share maths (property: shares sum to the total for every total and n), status
+aggregation, canonical form and hash. Payments integration (real Postgres, fake ledger): create/replay/parallel
+duplicates/422 mismatch/503 while ledger is down, visibility and 404s, keyset paging, paying (PENDING ->
+PARTIALLY_PAID -> SETTLED with concurrent completions), six parallel payments of one share with different keys charge
+once, replay after the share is paid, one key for two shares is 422, failed payment then retry, reminders (once per
+interval, stop at MAX, skip paid and in-flight shares, three workers at once never duplicate). A mutation check
+(plain index instead of the partial unique index) turns the parallel-payment test red. End to end with the REAL ledger
+(`e2e-real-ledger`): a 90.01 bill split between two participants (45.01 + 45.00) settles, balances are 90.01 / 54.99 /
+55.00 and the reconciliation report stays consistent. Notifications: mapper unit
+tests (DLQ for bad payloads), consumer integration with Kafka (feed rows, dedupe). BFF integration: auth/CSRF,
+validation before any call, key pass-through and retry with the same key, sanitized errors, rate limit.
+
+**Numbers.** Payments: unit 266, integration 102. Notifications: unit 132, integration 23. BFF: unit 102, integration
+88. Ledger and frontend unchanged.
+
+**Review (once, on the finished diff).** Money-safety: no double-charge or PAID-without-transfer path, no deadlock in the
+lock order (transfer, bill, share); one defect fixed: a retry of a create after `dueAt` had passed was refused (422)
+instead of replayed, so the "dueAt must be in the future" check now runs only when no bill exists for the key (test:
+*a retry after dueAt has passed still replays the stored bill*). Security: no authorization or injection defect; fixed an
+impossible cursor date giving 500 (now 400) and the per-position "participant N" message (now one generic 422, to give
+no precise email oracle). Accepted risk: bill creation still reveals whether an email is registered (10 bills a minute
+per user, 20 participants each) and opens a ledger account in the bill currency for real users; reminder events carry
+no correlation id.
+
+**Not done / follow-ups.** Frontend pages for bills; cancelling or expiring a bill; paying a share in another
+currency; e-mail delivery of reminders; Swagger on payments (the BFF routes are documented).

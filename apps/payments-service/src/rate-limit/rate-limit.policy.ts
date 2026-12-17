@@ -17,6 +17,8 @@ const MINUTE = 60_000;
 
 export const RATE_LIMITS = {
   createTransfer: { user: { limit: 20, ttl: MINUTE } },
+  // Also bounds recipient probing: every participant email is resolved in ledger.
+  createSplitBill: { user: { limit: 10, ttl: MINUTE } },
 } as const;
 
 export type ThrottlerName = 'user';

@@ -182,6 +182,38 @@ export class EnvironmentVariables {
   @Max(600)
   FX_QUOTE_TTL_SECONDS: number = 60;
 
+  /** Runs the Split Bill overdue-reminder job in this process. */
+  @Transform(({ obj }: { obj: Record<string, unknown> }) => {
+    const raw = obj.SPLIT_REMINDERS_ENABLED;
+    return raw === 'true' ? true : raw === 'false' ? false : raw;
+  })
+  @IsBoolean()
+  SPLIT_REMINDERS_ENABLED: boolean = true;
+
+  /** How often the reminder job looks for overdue shares. */
+  @IsInt()
+  @Min(50)
+  @Max(3600000)
+  SPLIT_REMINDER_POLL_MS: number = 30000;
+
+  /** Gap between two reminders for the same unpaid share. */
+  @IsInt()
+  @Min(1)
+  @Max(720)
+  SPLIT_REMINDER_INTERVAL_HOURS: number = 24;
+
+  /** Reminders per share, then silence (0 = never remind). */
+  @IsInt()
+  @Min(0)
+  @Max(20)
+  SPLIT_REMINDER_MAX: number = 3;
+
+  /** Shares handled per poll. */
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  SPLIT_REMINDER_BATCH: number = 50;
+
   /** How often the retention cleanup runs; 0 turns it off (tests only). */
   @IsInt()
   @Min(0)

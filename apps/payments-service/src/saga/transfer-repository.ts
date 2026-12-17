@@ -7,6 +7,7 @@ import { EVENTS_TOPIC } from '../transfers/transfers.service';
 import { TransferRow } from '../transfers/transfer-view';
 import { FailureReason, TransferState, isTerminal } from './transfer-state';
 import { currentTraceparent } from '../observability/trace-context';
+import { settleShare } from '../split/split-settlement';
 
 /**
  * Kafka headers of a saga event. The active span (the saga step that caused
@@ -46,6 +47,8 @@ export interface SagaTransfer extends TransferRow {
   hold_expires_seconds: number | null;
   version: number;
   locked_until: Date | null;
+  /** Split Bill share this transfer pays, if any (ADR 0013). */
+  split_share_id: string | null;
 }
 
 /** One persisted step attempt (audit trail and timings). */
@@ -194,6 +197,10 @@ export class TransferRepository {
       }
       if (next.state !== current.state) {
         await this.writeEvent(tx, next);
+        // Split Bill: settle the share in the SAME transaction as COMPLETED.
+        if (next.state === 'COMPLETED' && next.split_share_id) {
+          await settleShare(tx, next.split_share_id, eventHeaders(next));
+        }
       }
       return next;
     });

@@ -2,6 +2,10 @@ import { EventEnvelope } from './envelope';
 import { ActivityType, Targeted } from './live-message';
 import {
   parseBalanceChanged,
+  parseSplitBillCreated,
+  parseSplitBillSettled,
+  parseSplitSharePaid,
+  parseSplitShareOverdue,
   parseTransferCreated,
   parseTransferStatus,
   requireSchemaVersion,
@@ -11,7 +15,9 @@ import {
 export interface NewActivityItem {
   userId: string;
   type: ActivityType;
-  transferId: string;
+  /** Exactly one of transferId / billId is set (database CHECK). */
+  transferId?: string;
+  billId?: string;
   payload: Record<string, unknown>;
 }
 
@@ -142,6 +148,100 @@ function mapPayments(env: EventEnvelope): Mapped {
       return rows.length > 0
         ? { kind: 'feed', rows, live }
         : { kind: 'live', live };
+    }
+    case 'SplitBillCreated': {
+      requireSchemaVersion(env.schemaVersion);
+      const p = parseSplitBillCreated(env.payload);
+      // Each participant learns what they are asked to pay. The initiator
+      // created the bill themselves, so they get no row.
+      return {
+        kind: 'feed',
+        rows: p.shares.map((s) => ({
+          userId: s.userId,
+          type: 'split.requested' as const,
+          billId: p.billId,
+          payload: {
+            shareId: s.shareId,
+            amount: s.amount,
+            currency: p.currency,
+            total: p.total,
+            dueAt: p.dueAt,
+            initiatorId: p.initiatorId,
+          },
+        })),
+        live: [],
+      };
+    }
+    case 'SplitSharePaid': {
+      requireSchemaVersion(env.schemaVersion);
+      const p = parseSplitSharePaid(env.payload);
+      return {
+        kind: 'feed',
+        rows: [
+          {
+            userId: p.initiatorId,
+            type: 'split.paid',
+            billId: p.billId,
+            payload: {
+              shareId: p.shareId,
+              participantUserId: p.participantUserId,
+              amount: p.amount,
+              currency: p.currency,
+            },
+          },
+        ],
+        live: [],
+      };
+    }
+    case 'SplitBillSettled': {
+      requireSchemaVersion(env.schemaVersion);
+      const p = parseSplitBillSettled(env.payload);
+      return {
+        kind: 'feed',
+        rows: [
+          {
+            userId: p.initiatorId,
+            type: 'split.settled',
+            billId: p.billId,
+            payload: { total: p.total, currency: p.currency },
+          },
+        ],
+        live: [],
+      };
+    }
+    case 'SplitShareOverdue': {
+      requireSchemaVersion(env.schemaVersion);
+      const p = parseSplitShareOverdue(env.payload);
+      const base = {
+        shareId: p.shareId,
+        amount: p.amount,
+        currency: p.currency,
+        dueAt: p.dueAt,
+        reminderNumber: p.reminderNumber,
+      };
+      const rows: NewActivityItem[] = [
+        {
+          // The reminder itself: every time, to the one who owes.
+          userId: p.participantUserId,
+          type: 'split.overdue',
+          billId: p.billId,
+          payload: { ...base, role: 'participant' },
+        },
+      ];
+      // The initiator is told once who is late, not on every reminder.
+      if (p.reminderNumber === 1) {
+        rows.push({
+          userId: p.initiatorId,
+          type: 'split.overdue',
+          billId: p.billId,
+          payload: {
+            ...base,
+            role: 'initiator',
+            participantUserId: p.participantUserId,
+          },
+        });
+      }
+      return { kind: 'feed', rows, live: [] };
     }
     default:
       return { kind: 'ignored' };

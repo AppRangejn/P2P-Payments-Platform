@@ -30,6 +30,8 @@ export interface CreateContext {
   correlationId: string;
   /** Validated W3C trace context to carry into events, if the caller sent one. */
   traceparent?: string;
+  /** Set only by Split Bill: the share this transfer pays (ADR 0013). */
+  splitShareId?: string;
 }
 
 export interface CreateResult {
@@ -69,38 +71,11 @@ export class TransfersService {
       }
       throw e;
     }
-    const hash = hashTransferRequest(request);
-    const deadlineSeconds = this.config.getOrThrow<number>(
-      'SAGA_DEADLINE_SECONDS',
-    );
+    const hash = hashTransferRequest(request, ctx.splitShareId);
 
     const { row, replayed } = await this.dataSource.transaction(
       'READ COMMITTED',
-      async (tx) => {
-        const inserted = await this.insertIfAbsent(
-          tx,
-          randomUUID(),
-          request,
-          hash,
-          deadlineSeconds,
-          ctx,
-        );
-        if (inserted) {
-          await this.writeCreatedEvent(tx, inserted, ctx);
-          return { row: inserted, replayed: false };
-        }
-        const existing = await this.findByKey(
-          tx,
-          ctx.ownerId,
-          ctx.idempotencyKey,
-        );
-        if (!existing) {
-          // Impossible unless rows are deleted behind our back (they are
-          // never purged): fail loudly instead of guessing.
-          throw new Error('Idempotency conflict without a stored transfer');
-        }
-        return { row: existing, replayed: true };
-      },
+      (tx) => this.createInTx(tx, request, hash, ctx),
     );
 
     // Same key, different request: refuse instead of answering for another
@@ -111,6 +86,41 @@ export class TransfersService {
       );
     }
     return { transfer: toTransferView(row, [], new Date()), replayed };
+  }
+
+  /**
+   * The insert-or-find body of `create`, runnable inside a caller's
+   * transaction (Split Bill locks the share row first, then calls this, so
+   * "share is unpaid" and "transfer inserted" are one atomic step).
+   */
+  async createInTx(
+    tx: EntityManager,
+    request: TransferRequest,
+    hash: string,
+    ctx: CreateContext,
+  ): Promise<{ row: TransferRow; replayed: boolean }> {
+    const deadlineSeconds = this.config.getOrThrow<number>(
+      'SAGA_DEADLINE_SECONDS',
+    );
+    const inserted = await this.insertIfAbsent(
+      tx,
+      randomUUID(),
+      request,
+      hash,
+      deadlineSeconds,
+      ctx,
+    );
+    if (inserted) {
+      await this.writeCreatedEvent(tx, inserted, ctx);
+      return { row: inserted, replayed: false };
+    }
+    const existing = await this.findByKey(tx, ctx.ownerId, ctx.idempotencyKey);
+    if (!existing) {
+      // Impossible unless rows are deleted behind our back (they are
+      // never purged): fail loudly instead of guessing.
+      throw new Error('Idempotency conflict without a stored transfer');
+    }
+    return { row: existing, replayed: true };
   }
 
   /**
@@ -146,9 +156,9 @@ export class TransfersService {
       `INSERT INTO transfers
          (id, owner_id, idempotency_key, request_hash, correlation_id,
           from_wallet_id, to_identifier, amount_minor, currency, to_currency,
-          deadline_at, traceparent)
+          deadline_at, traceparent, split_share_id)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-               now() + ($11 * interval '1 second'), $12)
+               now() + ($11 * interval '1 second'), $12, $13)
        ON CONFLICT (owner_id, idempotency_key) DO NOTHING
        RETURNING *`,
       [
@@ -164,12 +174,13 @@ export class TransfersService {
         r.toCurrency,
         deadlineSeconds,
         ctx.traceparent ?? null,
+        ctx.splitShareId ?? null,
       ],
     );
     return rows[0];
   }
 
-  private async findByKey(
+  async findByKey(
     tx: EntityManager,
     ownerId: string,
     key: string,

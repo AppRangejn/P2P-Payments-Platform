@@ -73,6 +73,66 @@ describe('Kafka consumer (integration)', () => {
     ).toEqual([env.eventId]);
   });
 
+  it('Split Bill events: requested for each participant, overdue to both sides, deduped', async () => {
+    const billId = randomUUID();
+    const shareB = randomUUID();
+    const shareC = randomUUID();
+    await producer.send(
+      topics.payments,
+      billId,
+      producer.envelope('SplitBillCreated', billId, {
+        billId,
+        initiatorId: USER_A,
+        currency: 'USD',
+        total: '20.00',
+        dueAt: null,
+        shares: [
+          { shareId: shareB, userId: USER_B, amount: '10.00' },
+          { shareId: shareC, userId: USER_C, amount: '10.00' },
+        ],
+      }),
+    );
+    const overdue = producer.envelope('SplitShareOverdue', billId, {
+      billId,
+      shareId: shareB,
+      initiatorId: USER_A,
+      participantUserId: USER_B,
+      amount: '10.00',
+      currency: 'USD',
+      dueAt: '2026-12-17T09:00:00.000Z',
+      reminderNumber: 1,
+    });
+    await producer.send(topics.payments, billId, overdue);
+    // a redelivered duplicate must not add rows
+    await producer.send(topics.payments, billId, overdue);
+    const found = await eventually(
+      async () => {
+        const r = await rows('bill_id = $1', [billId]);
+        return r.length >= 4 && r;
+      },
+      30000,
+      'split rows',
+    );
+    await new Promise((r) => setTimeout(r, 500));
+    const all = await rows('bill_id = $1', [billId]);
+    expect(found.length).toBe(4);
+    expect(
+      all
+        .map((r: { user_id: string; type: string }) => `${r.user_id}:${r.type}`)
+        .sort(),
+    ).toEqual(
+      [
+        `${USER_B}:split.requested`,
+        `${USER_C}:split.requested`,
+        `${USER_B}:split.overdue`,
+        `${USER_A}:split.overdue`,
+      ].sort(),
+    );
+    expect(
+      all.every((r: { transfer_id: string | null }) => r.transfer_id === null),
+    ).toBe(true);
+  });
+
   it('TransferCompleted gives the owner "completed" and the recipient "received" in their currency', async () => {
     const transferId = randomUUID();
     await producer.send(

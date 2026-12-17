@@ -8,6 +8,7 @@ import { postgresOptions } from './database/postgres-options';
 import { OutboxModule } from './outbox/outbox.module';
 import { RetentionModule } from './retention/retention.module';
 import { SagaModule } from './saga/saga.module';
+import { SplitModule } from './split/split.module';
 import { TransfersModule } from './transfers/transfers.module';
 
 @Module({
@@ -30,6 +31,7 @@ import { TransfersModule } from './transfers/transfers.module';
     ObservabilityModule,
     AuthModule,
     TransfersModule,
+    SplitModule,
     SagaModule,
     OutboxModule,
     RetentionModule,

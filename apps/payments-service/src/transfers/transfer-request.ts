@@ -30,7 +30,15 @@ export function canonicalize(dto: CreateTransferDto): TransferRequest {
   };
 }
 
-export function hashTransferRequest(req: TransferRequest): string {
+/**
+ * `splitShareId` binds a key to ONE share: without it the same key and an
+ * identical body for two different shares of the same payer would replay the
+ * first share's transfer. Plain transfers hash exactly as before.
+ */
+export function hashTransferRequest(
+  req: TransferRequest,
+  splitShareId?: string,
+): string {
   return requestHash([
     'transfer.create.v1',
     req.fromWalletId,
@@ -38,5 +46,6 @@ export function hashTransferRequest(req: TransferRequest): string {
     req.amountMinor.toString(),
     req.currency,
     req.toCurrency,
+    ...(splitShareId ? ['split-share', splitShareId] : []),
   ]);
 }

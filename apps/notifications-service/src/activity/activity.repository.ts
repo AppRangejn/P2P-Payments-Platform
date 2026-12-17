@@ -12,7 +12,8 @@ import {
 interface ActivityRow {
   id: string;
   type: ActivityType;
-  transfer_id: string;
+  transfer_id: string | null;
+  bill_id: string | null;
   payload: Record<string, unknown>;
   occurred_at: Date;
 }
@@ -22,6 +23,7 @@ function toView(r: ActivityRow): ActivityItemView {
     id: r.id,
     type: r.type,
     transferId: r.transfer_id,
+    billId: r.bill_id,
     payload: r.payload,
     occurredAt: r.occurred_at.toISOString(),
   };
@@ -75,14 +77,15 @@ export class ActivityRepository {
       for (const row of rows) {
         const inserted: ActivityRow[] = await tx.query(
           `INSERT INTO activity_items
-             (user_id, type, transfer_id, event_id, payload, occurred_at)
-           VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+             (user_id, type, transfer_id, bill_id, event_id, payload, occurred_at)
+           VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
            ON CONFLICT (event_id, user_id) DO NOTHING
-           RETURNING id, type, transfer_id, payload, occurred_at`,
+           RETURNING id, type, transfer_id, bill_id, payload, occurred_at`,
           [
             row.userId,
             row.type,
-            row.transferId,
+            row.transferId ?? null,
+            row.billId ?? null,
             env.eventId,
             JSON.stringify(row.payload),
             env.occurredAt,
@@ -115,7 +118,7 @@ export class ActivityRepository {
     // Direction is chosen from a fixed pair, never from user input.
     const order = q.after !== undefined ? 'ASC' : 'DESC';
     const rows: ActivityRow[] = await this.dataSource.query(
-      `SELECT id, type, transfer_id, payload, occurred_at
+      `SELECT id, type, transfer_id, bill_id, payload, occurred_at
          FROM activity_items
         WHERE ${where.join(' AND ')}
         ORDER BY id ${order}

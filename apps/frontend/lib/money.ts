@@ -45,3 +45,10 @@ export function validateAmount(input: string, currency: string): string | null {
   if (v.length > 32) return 'Занадто велика сума';
   return null;
 }
+
+/** "12.5" + USD -> 1250n. Input must already pass `validateAmount`. */
+export function majorToMinor(major: string, currency: string): bigint {
+  const exp = exponentOf(currency);
+  const [whole, frac = ''] = major.trim().split('.');
+  return BigInt(whole + frac.padEnd(exp, '0'));
+}

@@ -18,7 +18,7 @@
   працюють (крок 6c), але саму сагу (виконання кроків, виклики ledger,
   компенсація) ще не реалізовано: перекази лишаються в `CREATED`.
 - `apps/notifications-service` — порожній Nest-проєкт, лише `/health`.
-- Split-рахунки: бекенд готовий (розділ «Split Bill: backend (step 9)»), UI ще ні.
+- Split-рахунки: бекенд (розділ «Split Bill: backend (step 9)») і UI (розділ «Split Bill: UI (step 10)») готові.
 
 ## Запуск
 
@@ -1295,7 +1295,7 @@ sees the reconciliation card, traces and the wallet event log. Findings from thi
 (fixed, see Hardening); with Jaeger stopped the two Jaeger-backed admin sections show the BFF's "temporarily unavailable"
 box while the rest of the page still works (and the BFF breaker needs its cool-down after Jaeger returns); a 429 on the
 ticket endpoint during repeated reconnects led to the 15 s minimum wait. Not covered: Safari (Secure cookies on http),
-a Playwright suite in CI, Split Bill (no backend yet).
+a Playwright suite in CI. (Split Bill UI: see step 10.)
 
 ## Split Bill: backend (step 9)
 
@@ -1367,3 +1367,15 @@ no correlation id.
 
 **Not done / follow-ups.** Frontend pages for bills; cancelling or expiring a bill; paying a share in another
 currency; e-mail delivery of reminders; Swagger on payments (the BFF routes are documented).
+
+## Split Bill: UI (step 10)
+
+Pages `/split` (my bills, role filter, cursor paging), `/split/new` and `/split/[id]` (ADR 0014). Creating a bill and
+paying a share use the same client-side `Idempotency-Key` lifecycle as the transfer form: the key is kept after an
+unknown outcome and replaced only when the request changes. The detail page renders only what the BFF returns (a
+participant sees their own share) and offers payment for the participant's own unpaid share, in a wallet of the bill
+currency; progress comes from the shared `useTransferProgress` hook (WebSocket + polling fallback) and the bill is
+refetched when the transfer ends and after a reconnect. The activity feed knows `split.requested|paid|settled|overdue`
+(items without a transfer id, with a link to the bill). No breaking API changes; existing tests only got `billId: null`
+in their activity fixtures. Frontend tests: 70 (14 new). Not done: cancel/expire, cross-currency, e-mail delivery.
+Not yet exercised in a real browser against compose.

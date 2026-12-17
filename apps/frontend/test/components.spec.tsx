@@ -162,7 +162,7 @@ describe('TransferForm', () => {
   });
 });
 
-const item = (id: string, type = 'transfer.created') => ({ id, type, transferId: 't', payload: { amount: '1.00', currency: 'USD' }, occurredAt: '2026-12-17T10:00:00Z' });
+const item = (id: string, type = 'transfer.created') => ({ id, type, transferId: 't', billId: null, payload: { amount: '1.00', currency: 'USD' }, occurredAt: '2026-12-17T10:00:00Z' });
 
 describe('ActivityFeed', () => {
   it('shows an empty state', () => {

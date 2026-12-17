@@ -6,17 +6,10 @@ import { useBff } from '@/lib/bff-context';
 import { IdempotentAttempt, isUnknownOutcome } from '@/lib/idempotency';
 import { CURRENCIES, validateAmount } from '@/lib/money';
 import { useRealtime } from '@/lib/realtime/RealtimeProvider';
+import { useTransferProgress, type TransferView } from '@/lib/useTransferProgress';
 import type { WalletView } from '@/lib/realtime/stores';
 import { ErrorBox } from './ErrorBox';
 import { TransferProgress } from './TransferProgress';
-
-interface TransferView {
-  id: string;
-  state: string;
-  failureReason?: string | null;
-}
-
-const TERMINAL = new Set(['COMPLETED', 'FAILED']);
 
 /**
  * Transfer form. It is a Client Component calling the BFF with an explicit
@@ -36,41 +29,11 @@ export function TransferForm({ initialWallets }: { initialWallets: WalletView[] 
   const [error, setError] = useState<string | null>(null);
   const [unknown, setUnknown] = useState(false);
   const [pending, setPending] = useState(false);
-  const [transfer, setTransfer] = useState<TransferView | null>(null);
+  const { transfer, setTransfer, state, reason } = useTransferProgress(null);
   const attempt = useRef(new IdempotentAttempt());
   const inFlight = useRef(false); // synchronous guard: state updates are async, a double click is not
 
   const from = wallets.find((w) => w.id === fromId);
-  const pushed = transfer ? rt.transferStatuses[transfer.id] : undefined;
-  const state = pushed?.state ?? transfer?.state ?? null;
-  const terminal = state !== null && TERMINAL.has(state);
-  const reason = pushed?.reason ?? transfer?.failureReason ?? null;
-
-  // Fallback while the socket is not online (and catch-up after a reconnect):
-  // poll the transfer with growing delays until it is terminal.
-  const online = rt.connection.status === 'online';
-  useEffect(() => {
-    if (!transfer || terminal) return;
-    let stopped = false;
-    let delay = online ? 5000 : 1500;
-    let timer: number;
-    const tick = async () => {
-      try {
-        const t = await bff.request<TransferView>(`/transfers/${transfer.id}`);
-        if (!stopped) setTransfer((cur) => (cur && cur.id === t.id ? { ...cur, ...t } : cur));
-      } catch {
-        // transient: next tick tries again
-      }
-      delay = Math.min(delay * 1.5, 15000);
-      if (!stopped) timer = window.setTimeout(tick, delay);
-    };
-    timer = window.setTimeout(tick, delay);
-    return () => {
-      stopped = true;
-      window.clearTimeout(timer);
-    };
-  }, [transfer?.id, terminal, online, rt.epoch, bff]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const fingerprint = useMemo(
     () => JSON.stringify([fromId, to.trim(), amount.trim(), from?.currency, toCurrency]),
     [fromId, to, amount, from?.currency, toCurrency],

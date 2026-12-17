@@ -54,7 +54,7 @@ describe('applyBalance', () => {
 });
 
 describe('mergeActivity', () => {
-  const item = (id: string) => ({ id, type: 'transfer.created' as const, transferId: 't', payload: {}, occurredAt: '2026-12-17T10:00:00Z' });
+  const item = (id: string) => ({ id, type: 'transfer.created' as const, transferId: 't', billId: null, payload: {}, occurredAt: '2026-12-17T10:00:00Z' });
   it('dedupes by id and sorts newest first (numeric, not lexical)', () => {
     const out = mergeActivity([item('9'), item('10')], [item('10'), item('11'), item('2')]);
     expect(out.map((i) => i.id)).toEqual(['11', '10', '9', '2']);

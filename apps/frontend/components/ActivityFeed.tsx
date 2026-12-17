@@ -17,6 +17,10 @@ const TYPE_LABEL: Record<ActivityType, string> = {
   'transfer.completed': 'Переказ виконано',
   'transfer.failed': 'Переказ не вдався',
   'transfer.received': 'Отримано переказ',
+  'split.requested': 'Запит на спільний рахунок',
+  'split.paid': 'Частку сплачено',
+  'split.settled': 'Спільний рахунок закрито',
+  'split.overdue': 'Частку прострочено',
 };
 const PAGE = 20;
 
@@ -127,6 +131,12 @@ export function ActivityFeed({ initial }: { initial: FeedPage }) {
         {shown.map((it) => (
           <li key={it.id} style={{ borderBottom: '1px solid #eaeef2', padding: '8px 0' }}>
             <strong>{TYPE_LABEL[it.type]}</strong> {describe(it)}
+            {it.billId && (
+              <>
+                {' '}
+                <a href={`/split/${it.billId}`}>Відкрити рахунок</a>
+              </>
+            )}
             <div style={{ color: '#57606a', fontSize: 12 }}>
               {new Date(it.occurredAt).toLocaleString('uk-UA')}
             </div>

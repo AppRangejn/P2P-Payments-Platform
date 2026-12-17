@@ -9,13 +9,20 @@ export const ACTIVITY_TYPES = [
   'transfer.completed',
   'transfer.failed',
   'transfer.received',
+  'split.requested',
+  'split.paid',
+  'split.settled',
+  'split.overdue',
 ] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
 
 export interface ActivityItem {
   id: string;
   type: ActivityType;
-  transferId: string;
+  /** Null for bill-level events (split.*) that are not tied to one transfer. */
+  transferId: string | null;
+  /** Set for split.* events. */
+  billId: string | null;
   payload: Record<string, unknown>;
   occurredAt: string;
 }
@@ -54,16 +61,23 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
 const str = (v: unknown): v is string => typeof v === 'string' && v.length <= 2048;
 const MINOR_RE = /^-?\d{1,24}$/;
 const ID_RE = /^\d{1,18}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function parseActivityItem(v: unknown): ActivityItem | null {
   if (!isObj(v)) return null;
   if (!str(v.id) || !ID_RE.test(v.id)) return null;
   if (!ACTIVITY_TYPES.includes(v.type as ActivityType)) return null;
-  if (!str(v.transferId) || !str(v.occurredAt) || !isObj(v.payload)) return null;
+  const transferId = v.transferId == null ? null : v.transferId;
+  const billId = v.billId == null ? null : v.billId;
+  if (transferId !== null && !str(transferId)) return null;
+  if (billId !== null && (!str(billId) || !UUID_RE.test(billId))) return null;
+  if (transferId === null && billId === null) return null;
+  if (!str(v.occurredAt) || !isObj(v.payload)) return null;
   return {
     id: v.id,
     type: v.type as ActivityType,
-    transferId: v.transferId,
+    transferId,
+    billId,
     payload: v.payload,
     occurredAt: v.occurredAt,
   };

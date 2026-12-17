@@ -21,6 +21,7 @@ export function AppHeader({ role }: { role: string }) {
       <nav aria-label="Навігація">
         <a href="/wallets">Гаманці</a>
         <a href="/transfer">Переказ</a>
+        <a href="/split">Спліт</a>
         <a href="/activity">Активність</a>
         {role === 'admin' && <a href="/admin">Адмін</a>}
       </nav>

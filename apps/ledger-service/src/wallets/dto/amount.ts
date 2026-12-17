@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { IsString, Matches, MaxLength } from 'class-validator';
 
 /**
@@ -7,6 +8,7 @@ import { IsString, Matches, MaxLength } from 'class-validator';
  * once the wallet's currency is known.
  */
 export class AmountDto {
+  @ApiProperty({ example: '20.00', description: 'Decimal string in major units' })
   @IsString()
   @MaxLength(32)
   @Matches(/^(0|[1-9]\d*)(\.\d+)?$/, {

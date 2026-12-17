@@ -208,6 +208,11 @@ export class EnvironmentVariables {
   @IsString()
   @IsNotEmpty()
   JWT_TICKET_PUBLIC_KEY_FILES: string = '';
+
+  /** Swagger UI at /docs (no auth). Off by default in production. */
+  @IsIn(['true', 'false'])
+  SWAGGER_ENABLED: string =
+    process.env.NODE_ENV === 'production' ? 'false' : 'true';
 }
 
 export function validateEnv(

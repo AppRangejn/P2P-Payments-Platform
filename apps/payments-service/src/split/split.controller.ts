@@ -14,6 +14,14 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiHeader,
+  ApiOperation,
+  ApiQuery,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { Response } from 'express';
 import { AuthUser } from '../auth/jwt.strategy';
@@ -34,6 +42,9 @@ interface AuthenticatedRequest {
 const TRACEPARENT = /^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/;
 const MAX_LIMIT = 50;
 
+@ApiTags('split-bills')
+@ApiBearerAuth('user-token')
+@ApiResponse({ status: 401, description: 'Missing or invalid access token' })
 @Controller('split-bills')
 @UseGuards(JwtAuthGuard)
 export class SplitController {
@@ -47,6 +58,11 @@ export class SplitController {
   @UseGuards(ThrottlerGuard)
   @RateLimit(RATE_LIMITS.createSplitBill)
   @HttpCode(201)
+  @ApiOperation({ summary: 'Create a group bill (idempotent)' })
+  @ApiHeader({ name: 'Idempotency-Key', required: true })
+  @ApiResponse({ status: 200, description: 'Replay of an earlier request with the same key' })
+  @ApiResponse({ status: 422, description: 'Rule violation, unknown participant, or same key with a different body' })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
   async create(
     @Request() req: AuthenticatedRequest,
     @Body() dto: CreateSplitBillDto,
@@ -83,6 +99,10 @@ export class SplitController {
   }
 
   @Get()
+  @ApiOperation({ summary: 'My bills (as initiator and/or participant)' })
+  @ApiQuery({ name: 'role', required: false, enum: ['initiator', 'participant'] })
+  @ApiQuery({ name: 'limit', required: false, description: '1-50, default 20' })
+  @ApiQuery({ name: 'cursor', required: false, description: 'Opaque cursor from a previous page' })
   list(
     @Request() req: AuthenticatedRequest,
     @Query('role') role?: string,
@@ -110,6 +130,10 @@ export class SplitController {
   @UseGuards(ThrottlerGuard)
   @RateLimit(RATE_LIMITS.createTransfer)
   @HttpCode(202)
+  @ApiOperation({ summary: 'Pay my share (an ordinary transfer, idempotent)' })
+  @ApiHeader({ name: 'Idempotency-Key', required: true })
+  @ApiResponse({ status: 404, description: 'Bill/share not found or not mine' })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
   async pay(
     @Request() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) id: string,
@@ -142,6 +166,8 @@ export class SplitController {
   }
 
   @Get(':id')
+  @ApiOperation({ summary: 'One of my bills (a participant sees only their own share)' })
+  @ApiResponse({ status: 404, description: 'Not found or not mine' })
   get(
     @Request() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) id: string,

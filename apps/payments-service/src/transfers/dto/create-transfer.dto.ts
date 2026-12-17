@@ -1,3 +1,4 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   IsEmail,
@@ -23,6 +24,7 @@ const trim = ({ value }: { value: unknown }) =>
  * access token.
  */
 export class CreateTransferDto {
+  @ApiProperty({ format: 'uuid', description: 'Sender wallet (must be mine)' })
   @IsUUID()
   fromWalletId: string;
 
@@ -31,12 +33,14 @@ export class CreateTransferDto {
    * user up by exact email, so changing the case could make a real recipient
    * unresolvable.
    */
+  @ApiProperty({ example: 'bob@example.com', description: 'Recipient email' })
   @Transform(trim)
   @IsEmail()
   @MaxLength(254)
   toWalletIdentifier: string;
 
   /** Major units, e.g. "20.00". The currency-specific rules apply in the service. */
+  @ApiProperty({ example: '20.00', description: 'Decimal string in major units' })
   @IsString()
   @MaxLength(32)
   @Matches(/^(0|[1-9]\d*)(\.\d+)?$/, {
@@ -45,10 +49,12 @@ export class CreateTransferDto {
   amount: string;
 
   /** Currency of the sender's wallet; the amount is debited in it. */
+  @ApiProperty({ enum: SUPPORTED_CURRENCIES })
   @IsIn(SUPPORTED_CURRENCIES)
   currency: Currency;
 
   /** Currency the recipient receives; omitted = same as `currency`. */
+  @ApiPropertyOptional({ enum: SUPPORTED_CURRENCIES })
   @IsOptional()
   @IsIn(SUPPORTED_CURRENCIES)
   toCurrency?: Currency;

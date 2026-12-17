@@ -7,6 +7,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ReconciliationService } from '../ledger/reconciliation.service';
 import { AdminGuard } from './admin.guard';
@@ -15,6 +16,10 @@ import { EventLogQueryDto } from './dto/event-log-query.dto';
 import { ReconciliationQueryDto } from './dto/reconciliation-query.dto';
 
 /** Admin/observability endpoints (spec §4.2 Admin). Admin role only. */
+@ApiTags('admin')
+@ApiBearerAuth('user-token')
+@ApiResponse({ status: 401, description: 'Missing or invalid access token' })
+@ApiResponse({ status: 403, description: 'Admin role required' })
 @Controller('admin/v1')
 @UseGuards(JwtAuthGuard, AdminGuard)
 export class AdminController {
@@ -29,6 +34,8 @@ export class AdminController {
    * guard. Unknown wallet: 404.
    */
   @Get('wallets/:id/events')
+  @ApiOperation({ summary: 'Event log of one wallet (admin)' })
+  @ApiResponse({ status: 404, description: 'Unknown wallet' })
   events(
     @Param('id', ParseUUIDPipe) id: string,
     @Query() query: EventLogQueryDto,
@@ -42,6 +49,8 @@ export class AdminController {
    * disagree: the report is the answer, not an error.
    */
   @Get('reconciliation')
+  @ApiOperation({ summary: 'Zero-sum report and balance rebuild (admin)' })
+  @ApiResponse({ status: 400, description: '"from" is not before "to"' })
   reconcile(@Query() query: ReconciliationQueryDto) {
     const from = query.from ? new Date(query.from) : undefined;
     const to = query.to ? new Date(query.to) : undefined;

@@ -8,6 +8,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
+import { setupSwagger } from './swagger';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
@@ -35,6 +36,9 @@ async function bootstrap() {
     .filter(Boolean);
   if (origins.length > 0) {
     app.enableCors({ origin: origins, credentials: true });
+  }
+  if (app.get(ConfigService).get('SWAGGER_ENABLED') === 'true') {
+    setupSwagger(app);
   }
   const port = process.env.PORT ?? 3001;
   await app.listen(port);

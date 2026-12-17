@@ -7,6 +7,14 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import {
+  ApiBearerAuth,
+  ApiOkResponse,
+  ApiOperation,
+  ApiQuery,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { AuthenticatedRequest, JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { ACTIVITY_TYPES, ActivityItemView } from '../events/live-message';
 import { ActivityRepository, isActivityType } from './activity.repository';
@@ -26,6 +34,9 @@ export interface FeedPage {
  * the token); there is no user id parameter to tamper with, so another
  * user's feed cannot be requested (IDOR by construction).
  */
+@ApiTags('activity')
+@ApiBearerAuth('user-token')
+@ApiResponse({ status: 401, description: 'Missing or invalid access token' })
 @Controller('activity')
 @UseGuards(JwtAuthGuard)
 export class ActivityController {
@@ -44,6 +55,24 @@ export class ActivityController {
    * - `after`: catch-up after a reconnect, oldest first.
    */
   @Get()
+  @ApiOperation({ summary: 'My activity feed (newest first, or catch-up with `after`)' })
+  @ApiQuery({ name: 'type', required: false, enum: ACTIVITY_TYPES })
+  @ApiQuery({ name: 'before', required: false, description: 'Numeric cursor: older than this id' })
+  @ApiQuery({ name: 'after', required: false, description: 'Numeric cursor: newer than this id, oldest first. Not together with `before`' })
+  @ApiQuery({ name: 'limit', required: false, description: 'Positive integer, capped by the server' })
+  @ApiOkResponse({
+    description: 'A page of feed items (transferId or billId is set per item)',
+    schema: {
+      type: 'object',
+      properties: {
+        items: { type: 'array', items: { type: 'object' } },
+        nextBefore: { type: 'string', description: 'Cursor for the next older page' },
+        hasMore: { type: 'boolean', description: 'For `after` queries only' },
+      },
+      required: ['items'],
+    },
+  })
+  @ApiResponse({ status: 400, description: 'Invalid type, cursor or limit' })
   async list(
     @Request() req: AuthenticatedRequest,
     @Query('type') type?: string,

@@ -1,3 +1,4 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -25,12 +26,14 @@ const DECIMAL_MESSAGE =
 
 export class ParticipantDto {
   /** Case is kept: ledger matches the email exactly. */
+  @ApiProperty({ example: 'bob@example.com' })
   @Transform(trim)
   @IsEmail()
   @MaxLength(254)
   email: string;
 
   /** Custom share, major units. Give it for every participant or for none. */
+  @ApiPropertyOptional({ example: '33.34', description: 'Custom share; for every participant or none' })
   @IsOptional()
   @IsString()
   @MaxLength(32)
@@ -44,16 +47,19 @@ export class ParticipantDto {
  * split: remainder to the first participants, see `equalShares`).
  */
 export class CreateSplitBillDto {
+  @ApiProperty({ enum: SUPPORTED_CURRENCIES })
   @IsIn(SUPPORTED_CURRENCIES)
   currency: Currency;
 
   /** Required for an equal split; optional (must match the sum) for custom shares. */
+  @ApiPropertyOptional({ example: '100.00', description: 'Required for an equal split' })
   @IsOptional()
   @IsString()
   @MaxLength(32)
   @Matches(DECIMAL, { message: DECIMAL_MESSAGE })
   total?: string;
 
+  @ApiPropertyOptional({ maxLength: 80 })
   @IsOptional()
   @Transform(trim)
   @IsString()
@@ -61,10 +67,12 @@ export class CreateSplitBillDto {
   title?: string;
 
   /** When unpaid shares become overdue and reminders start. */
+  @ApiPropertyOptional({ description: 'ISO 8601' })
   @IsOptional()
   @IsISO8601({ strict: true })
   dueAt?: string;
 
+  @ApiProperty({ type: [ParticipantDto] })
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(MAX_PARTICIPANTS)
@@ -75,6 +83,7 @@ export class CreateSplitBillDto {
 
 export class PaySplitShareDto {
   /** Wallet of the payer, in the bill currency. */
+  @ApiProperty({ format: 'uuid' })
   @IsUUID()
   fromWalletId: string;
 }

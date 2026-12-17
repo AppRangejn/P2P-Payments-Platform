@@ -10,6 +10,13 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiHeader,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { Response } from 'express';
 import { RATE_LIMITS, RateLimit } from '../rate-limit/rate-limit.policy';
@@ -25,17 +32,22 @@ interface AuthenticatedRequest {
   user: { userId: string; email: string; role: string };
 }
 
+@ApiTags('wallets')
+@ApiBearerAuth('user-token')
+@ApiResponse({ status: 401, description: 'Missing or invalid access token' })
 @Controller('wallets')
 @UseGuards(JwtAuthGuard)
 export class WalletsController {
   constructor(private readonly wallets: WalletsService) {}
 
   @Post()
+  @ApiOperation({ summary: 'Get or create my wallet in a currency' })
   create(@Request() req: AuthenticatedRequest, @Body() dto: CreateWalletDto) {
     return this.wallets.getOrCreateForUser(req.user.userId, dto.currency);
   }
 
   @Get()
+  @ApiOperation({ summary: 'My wallets with balances' })
   list(@Request() req: AuthenticatedRequest) {
     return this.wallets.listForUser(req.user.userId);
   }
@@ -43,6 +55,8 @@ export class WalletsController {
   // F2: the id must be a UUID (400 otherwise) and the wallet must belong to
   // the authenticated user (checked in the service, 404 otherwise).
   @Get(':id')
+  @ApiOperation({ summary: 'One of my wallets' })
+  @ApiResponse({ status: 404, description: 'Not found or not mine' })
   getOne(
     @Request() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) id: string,
@@ -58,6 +72,10 @@ export class WalletsController {
   @Post(':id/deposit')
   @UseGuards(ThrottlerGuard)
   @RateLimit(RATE_LIMITS.money)
+  @ApiOperation({ summary: 'Deposit (idempotent with Idempotency-Key)' })
+  @ApiHeader({ name: 'Idempotency-Key', required: false })
+  @ApiResponse({ status: 422, description: 'Same key with a different body' })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
   async deposit(
     @Request() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) id: string,
@@ -79,6 +97,11 @@ export class WalletsController {
   @Post(':id/withdraw')
   @UseGuards(ThrottlerGuard)
   @RateLimit(RATE_LIMITS.money)
+  @ApiOperation({ summary: 'Withdraw (idempotent with Idempotency-Key)' })
+  @ApiHeader({ name: 'Idempotency-Key', required: false })
+  @ApiResponse({ status: 400, description: 'Insufficient funds' })
+  @ApiResponse({ status: 422, description: 'Same key with a different body' })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
   async withdraw(
     @Request() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) id: string,

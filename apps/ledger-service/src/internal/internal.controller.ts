@@ -11,6 +11,13 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiHeader,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { Response } from 'express';
 import { reply } from '../ledger/http-reply';
 import { parseCorrelationId, parseIdempotencyKey } from '../ledger/idempotency';
@@ -29,12 +36,16 @@ import { InternalRequest, ServiceTokenGuard } from './service-token.guard';
  * command requires an `Idempotency-Key`, because the saga retries on
  * timeouts and must get the stored outcome instead of a second effect.
  */
+@ApiTags('internal (service token)')
+@ApiBearerAuth('service-token')
+@ApiResponse({ status: 401, description: 'Missing or invalid service token' })
 @Controller('internal/v1')
 @UseGuards(ServiceTokenGuard)
 export class InternalController {
   constructor(private readonly ledger: InternalLedgerService) {}
 
   @Post('accounts/resolve')
+  @ApiOperation({ summary: 'Resolve a user/email to a ledger account' })
   @HttpCode(200)
   resolve(
     @Request() req: InternalRequest,
@@ -51,6 +62,8 @@ export class InternalController {
   }
 
   @Post('holds')
+  @ApiOperation({ summary: 'Place a hold' })
+  @ApiHeader({ name: 'Idempotency-Key', required: true })
   async placeHold(
     @Request() req: InternalRequest,
     @Body() dto: PlaceHoldDto,
@@ -63,6 +76,8 @@ export class InternalController {
   }
 
   @Post('holds/:holdId/release')
+  @ApiOperation({ summary: 'Release a hold' })
+  @ApiHeader({ name: 'Idempotency-Key', required: true })
   async release(
     @Request() req: InternalRequest,
     @Param('holdId', ParseUUIDPipe) holdId: string,
@@ -76,6 +91,8 @@ export class InternalController {
   }
 
   @Post('holds/:holdId/capture')
+  @ApiOperation({ summary: 'Capture a hold: one ledger transaction' })
+  @ApiHeader({ name: 'Idempotency-Key', required: true })
   async capture(
     @Request() req: InternalRequest,
     @Param('holdId', ParseUUIDPipe) holdId: string,

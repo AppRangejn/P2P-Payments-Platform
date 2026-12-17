@@ -239,6 +239,11 @@ export class EnvironmentVariables {
   @IsIn(['true', 'false'])
   RATE_LIMIT_ENABLED: string = 'true';
 
+  /** Swagger UI at /docs (no auth). Off by default in production. */
+  @IsIn(['true', 'false'])
+  SWAGGER_ENABLED: string =
+    process.env.NODE_ENV === 'production' ? 'false' : 'true';
+
   /** Redis for the shared rate-limit counters; required while limits are on. */
   @ValidateIf((o: EnvironmentVariables) => o.RATE_LIMIT_ENABLED === 'true')
   @IsString()

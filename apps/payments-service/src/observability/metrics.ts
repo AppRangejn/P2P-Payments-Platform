@@ -1,3 +1,4 @@
+import { ApiExcludeController } from '@nestjs/swagger';
 import { Controller, Get, Header } from '@nestjs/common';
 import {
   Counter,
@@ -34,6 +35,7 @@ export const transfersFinished = new Counter({
  * 127.0.0.1; a real deployment must not route /metrics through the public
  * ingress. Labels carry no user or wallet ids (no PII, bounded cardinality).
  */
+@ApiExcludeController()
 @Controller('metrics')
 export class MetricsController {
   @Get()

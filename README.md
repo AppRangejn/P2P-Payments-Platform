@@ -1114,7 +1114,7 @@ refused, retention. The retention test caught a real bug: TypeORM returns
   forever; amounts accept up to 24 integer digits.
 - A duplicate event is not re-pushed; a Redis outage loses cross-instance pushes
   until clients resume. Split-bill overdue reminders (a new event type) are step 7.
-- Swagger is not set up in any service yet.
+- Swagger: see "API docs (Swagger)" below (added in step 11).
 
 **Dependencies.** `ws` (WebSocket), `@confluentinc/kafka-javascript`, `ioredis`,
 plus the same observability set as the other services. Test-only OTel packages
@@ -1365,8 +1365,8 @@ no precise email oracle). Accepted risk: bill creation still reveals whether an 
 per user, 20 participants each) and opens a ledger account in the bill currency for real users; reminder events carry
 no correlation id.
 
-**Not done / follow-ups.** Frontend pages for bills; cancelling or expiring a bill; paying a share in another
-currency; e-mail delivery of reminders; Swagger on payments (the BFF routes are documented).
+**Not done / follow-ups.** Cancelling or expiring a bill; paying a share in another
+currency; e-mail delivery of reminders. (Bill pages: step 10; Swagger: step 11.)
 
 ## Split Bill: UI (step 10)
 
@@ -1379,3 +1379,18 @@ refetched when the transfer ends and after a reconnect. The activity feed knows 
 (items without a transfer id, with a link to the bill). No breaking API changes; existing tests only got `billId: null`
 in their activity fixtures. Frontend tests: 70 (14 new). Not done: cancel/expire, cross-currency, e-mail delivery.
 Not yet exercised in a real browser against compose.
+
+## API docs (Swagger, step 11)
+
+Every REST service serves OpenAPI at `/docs` (JSON at `/docs-json`) when `SWAGGER_ENABLED=true`:
+ledger `:3001`, payments `:3002`, notifications `:3003`, BFF `:3004`. The default is `false` when
+`NODE_ENV=production`; each `.env.example` sets `true`, so compose has it on (ports are bound to 127.0.0.1).
+The UI has no auth of its own: keep it off wherever the port is reachable by others. Controllers and DTOs carry
+explicit decorators (no CLI plugin): tags, bearer schemes (`user-token`; ledger also `service-token` for
+`/internal/v1`, which the BFF never routes), the `Idempotency-Key` header on every money POST, and the status
+codes the services really return (e.g. insufficient funds is 400 in ledger, a reused key with another body is 422).
+`/metrics` and `/health` are hidden. The notifications WebSocket (`/ws`) cannot be modelled in OpenAPI; its
+handshake is described in that document's info text. Each service has `test/integration/swagger.int-spec.ts`
+(routes, schemes, required idempotency header, annotated DTOs; mutation: dropping an `@ApiHeader` turns it red).
+No API behaviour changed. New dependency: `@nestjs/swagger` (same version as the BFF) in the three services.
+Not verified: the live `/docs` page of a running container (the tests build the document from the real app).

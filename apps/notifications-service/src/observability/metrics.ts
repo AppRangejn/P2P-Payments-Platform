@@ -1,4 +1,5 @@
 import { Controller, Get, Header } from '@nestjs/common';
+import { ApiExcludeController } from '@nestjs/swagger';
 import { Counter, Gauge, Registry, collectDefaultMetrics } from 'prom-client';
 
 /**
@@ -35,6 +36,7 @@ export const wsPushed = new Counter({
  * 127.0.0.1; a real deployment must not route /metrics through the public
  * ingress.
  */
+@ApiExcludeController()
 @Controller('metrics')
 export class MetricsController {
   @Get()

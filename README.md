@@ -205,8 +205,8 @@ cd apps/<service> && npm run test:int  # integration tests against real Postgres
 
 | App | Unit | Integration |
 |---|---|---|
-| ledger-service | 226 | 186 |
-| payments-service | 274 | 106 (includes e2e against the real ledger) |
+| ledger-service | 229 | 186 |
+| payments-service | 277 | 106 (includes e2e against the real ledger) |
 | notifications-service | 141 | 26 |
 | bff | 108 | 94 |
 | frontend (vitest) | 77 | — |
@@ -429,6 +429,14 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
   in flight fails with `fx_mismatch` (terminal, hold released by compensation, nothing is debited without a credit). (4) Frontend: live
   activity capped at 200 and transfer statuses at 50 per tab (`messages-stores.spec.ts`). (5) Timestamps
   hydration-safe (`LocalTime`, `local-time.spec.tsx`).
+  (6) **`/health` did not exist in ledger and payments** although this README (and the log/trace/Swagger exclusions)
+  assumed it: the compose healthcheck is only a TCP probe, so a container stayed "healthy" with a dead database.
+  Both services now serve `GET /health` (bounded `SELECT 1`, 200 `ok` or 503 `unavailable`, no driver error in the
+  body; hidden from Swagger; `health.controller.spec.ts`). Compose still uses the TCP probe on purpose (a DB blip must
+  not mark the app unhealthy during startup ordering); `/health` is for operators and orchestrators.
+  Chaos results (live, 2026-12-17): ledger stopped mid 6 transfers -> all non-terminal, 7/7 `COMPLETED` after restart;
+  payments-db stopped -> 502 while down, 5/5 `COMPLETED` after restart, balances exact; Kafka stopped -> money moves,
+  feed catches up after restart (outbox); Redis stopped -> limits fail open (documented), WebSocket tickets fail closed.
   Left as is, on purpose: login limit is keyed by email (10/min), so someone who knows an email can make that account
   answer 429 for a minute; the alternative (per IP+email) lets a botnet guess passwords freely. A late `placeHold`
   after a FAILED transfer reserves funds until `HOLD_EXPIRES_SECONDS` (bounded, ADR 0004). Register reveals whether an

@@ -13,6 +13,8 @@ import { Wallet } from './wallets/entities/wallet.entity';
 import { validateEnv } from './config/env.validation';
 import { postgresOptions } from './database/postgres-options';
 
+import { HealthController } from './health.controller';
+
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
@@ -39,5 +41,6 @@ import { postgresOptions } from './database/postgres-options';
     OutboxModule,
     RetentionModule,
   ],
+  controllers: [HealthController],
 })
 export class AppModule {}

@@ -11,6 +11,8 @@ import { SagaModule } from './saga/saga.module';
 import { SplitModule } from './split/split.module';
 import { TransfersModule } from './transfers/transfers.module';
 
+import { HealthController } from './health.controller';
+
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
@@ -36,5 +38,6 @@ import { TransfersModule } from './transfers/transfers.module';
     OutboxModule,
     RetentionModule,
   ],
+  controllers: [HealthController],
 })
 export class AppModule {}

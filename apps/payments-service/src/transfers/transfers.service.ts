@@ -21,8 +21,7 @@ import {
   TransferView,
   toTransferView,
 } from './transfer-view';
-
-export const EVENTS_TOPIC = 'payments.events.v1';
+import { writeOutbox } from '../outbox/write-outbox';
 
 export interface CreateContext {
   ownerId: string;
@@ -211,17 +210,11 @@ export class TransfersService {
       'correlation-id': ctx.correlationId,
     };
     if (ctx.traceparent) headers.traceparent = ctx.traceparent;
-    await tx.query(
-      `INSERT INTO outbox
-         (event_id, topic, message_key, type, schema_version, payload, headers)
-       VALUES ($1, $2, $3, 'TransferCreated', 1, $4::jsonb, $5::jsonb)`,
-      [
-        randomUUID(),
-        EVENTS_TOPIC,
-        row.id,
-        JSON.stringify(payload),
-        JSON.stringify(headers),
-      ],
-    );
+    await writeOutbox(tx, {
+      type: 'TransferCreated',
+      key: row.id,
+      payload,
+      headers,
+    });
   }
 }

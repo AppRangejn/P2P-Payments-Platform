@@ -1,9 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { randomUUID } from 'crypto';
 import { DataSource } from 'typeorm';
 import { formatMinor } from '../money/money';
-import { EVENTS_TOPIC } from '../transfers/transfers.service';
+import { writeOutbox } from '../outbox/write-outbox';
 import { TransferRow } from '../transfers/transfer-view';
 import { FailureReason, TransferState, isTerminal } from './transfer-state';
 import { currentTraceparent } from '../observability/trace-context';
@@ -234,18 +233,11 @@ export class TransferRepository {
       ...(row.state === 'FAILED' ? { reason: row.failure_reason } : {}),
       terminal: isTerminal(row.state),
     };
-    await tx.query(
-      `INSERT INTO outbox
-         (event_id, topic, message_key, type, schema_version, payload, headers)
-       VALUES ($1, $2, $3, $4, 1, $5::jsonb, $6::jsonb)`,
-      [
-        randomUUID(),
-        EVENTS_TOPIC,
-        row.id,
-        type,
-        JSON.stringify(payload),
-        JSON.stringify(eventHeaders(row)),
-      ],
-    );
+    await writeOutbox(tx, {
+      type,
+      key: row.id,
+      payload,
+      headers: eventHeaders(row),
+    });
   }
 }

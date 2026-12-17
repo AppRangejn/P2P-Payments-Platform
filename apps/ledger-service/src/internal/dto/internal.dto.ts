@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
+import { normalizeEmail } from '../../auth/normalize-email';
 import {
   IsEmail,
   IsIn,
@@ -47,7 +48,7 @@ export class ResolveAccountDto {
   @ApiPropertyOptional({ example: 'bob@example.com' })
   @presentUnlessUndefined
   @Transform(({ value }) =>
-    typeof value === 'string' ? value.trim().toLowerCase() : value,
+    typeof value === 'string' ? normalizeEmail(value) : value,
   )
   @IsEmail()
   @MaxLength(254)

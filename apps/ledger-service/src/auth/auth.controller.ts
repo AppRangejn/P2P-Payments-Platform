@@ -40,7 +40,7 @@ export class AuthController {
 
   @Post('logout')
   @HttpCode(204)
-  @RateLimit(RATE_LIMITS.refresh)
+  @RateLimit(RATE_LIMITS.logout)
   @ApiOperation({ summary: 'Revoke the refresh token (idempotent)' })
   @ApiResponse({ status: 204, description: 'Token revoked or already invalid' })
   async logout(@Body() dto: RefreshDto): Promise<void> {

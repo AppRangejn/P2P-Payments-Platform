@@ -120,12 +120,13 @@ export class EnvironmentVariables {
   WS_ALLOWED_ORIGINS: string = '';
 
   /**
-   * Legacy login with a raw access token in the first message. 'false' =
-   * tickets only (what compose runs). A string: implicit conversion would turn
+   * Legacy login with a raw access token in the first message. Off by default
+   * ('false' = tickets only, the secure default; an unset variable must not
+   * quietly keep the legacy path on). A string: implicit conversion would turn
    * the text "false" into true.
    */
   @IsIn(['true', 'false'])
-  WS_TOKEN_AUTH_ENABLED: string = 'true';
+  WS_TOKEN_AUTH_ENABLED: string = 'false';
 
   /** A socket that has not authenticated by then is closed (4401). */
   @IsInt()

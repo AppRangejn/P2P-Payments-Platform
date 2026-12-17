@@ -50,6 +50,13 @@ export const POLICIES = {
     name: 'refresh',
     rules: [{ by: 'ip', limit: 30, windowMs: MINUTE }],
   },
+  // Logout forwards to ledger, whose per-address bucket is shared by every
+  // user behind the BFF: without a limit here an anonymous flood could exhaust
+  // it and silently stop all real revocations.
+  logout: {
+    name: 'logout',
+    rules: [{ by: 'ip', limit: 30, windowMs: MINUTE }],
+  },
   createTransfer: {
     name: 'create_transfer',
     rules: [

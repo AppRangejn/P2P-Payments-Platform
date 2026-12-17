@@ -9,6 +9,7 @@ import {
 import {
   currentTraceparent,
   injectTraceHeaders,
+  resolveTraceparent,
   withSpan,
 } from './trace-context';
 
@@ -82,5 +83,19 @@ describe('trace-context', () => {
     ).rejects.toThrow('x');
     const [span] = exporter.getFinishedSpans();
     expect(span.status).toEqual({ code: 2, message: 'TypeError' });
+  });
+});
+
+describe('resolveTraceparent', () => {
+  const valid = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01';
+
+  it('keeps a well-formed incoming header when no span is active', () => {
+    expect(resolveTraceparent(valid)).toBe(valid);
+  });
+
+  it('drops anything that is not W3C Trace Context', () => {
+    expect(resolveTraceparent('garbage')).toBeUndefined();
+    expect(resolveTraceparent(`${valid}\nX-Evil: 1`)).toBeUndefined();
+    expect(resolveTraceparent(undefined)).toBeUndefined();
   });
 });

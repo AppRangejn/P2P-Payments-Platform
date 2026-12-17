@@ -11,7 +11,7 @@ import { randomUUID } from 'crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { LedgerClient } from '../ledger-client/ledger-client';
 import { InvalidAmountError, formatMinor } from '../money/money';
-import { EVENTS_TOPIC } from '../transfers/transfers.service';
+import { writeOutbox } from '../outbox/write-outbox';
 import { CreateTransferDto } from '../transfers/dto/create-transfer.dto';
 import {
   canonicalize,
@@ -253,6 +253,31 @@ export class SplitService {
             }
             throw new ConflictException('Share is already paid');
           }
+          // Lock order (ultrareview finding): the saga's COMPLETED transaction
+          // takes transfer row -> bill row -> share row. We already hold the
+          // share row, so we must never WAIT for a transfer row: INSERT ...
+          // ON CONFLICT on a live transfer blocks while the saga has that row
+          // updated-but-uncommitted, and the saga blocks on our share lock
+          // (40P01). A plain read never blocks (MVCC), and under the share
+          // lock nobody else can insert a transfer for this share, so when no
+          // live transfer is visible the INSERT below cannot wait on one.
+          const live: TransferRow[] = await tx.query(
+            `SELECT * FROM transfers
+              WHERE split_share_id = $1 AND state <> 'FAILED'`,
+            [shareId],
+          );
+          if (live[0]) {
+            // The same caller retrying the same key gets that transfer back
+            // (a different request body is refused as 422 after the
+            // transaction); anything else is a second payment attempt.
+            if (
+              live[0].owner_id === ctx.userId &&
+              live[0].idempotency_key === ctx.idempotencyKey
+            ) {
+              return { row: live[0], replayed: true, hash };
+            }
+            throw new ConflictException('Share is already being paid');
+          }
           const created = await this.transfers.createInTx(
             tx,
             request,
@@ -450,19 +475,12 @@ export class SplitService {
       'correlation-id': ctx.correlationId,
     };
     if (ctx.traceparent) headers.traceparent = ctx.traceparent;
-    await tx.query(
-      `INSERT INTO outbox
-         (event_id, topic, message_key, type, schema_version, payload, headers)
-       VALUES ($1, $2, $3, $4, 1, $5::jsonb, $6::jsonb)`,
-      [
-        randomUUID(),
-        EVENTS_TOPIC,
-        aggregateId,
-        type,
-        JSON.stringify(payload),
-        JSON.stringify(headers),
-      ],
-    );
+    await writeOutbox(tx, {
+      type,
+      key: aggregateId,
+      payload,
+      headers,
+    });
   }
 }
 

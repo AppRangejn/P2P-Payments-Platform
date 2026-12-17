@@ -10,6 +10,20 @@ import {
   tokenPair,
 } from './helpers';
 import { USER_A } from '../support/tokens';
+import { registry } from '../../src/observability/metrics';
+
+/** Current value of one labelled counter series (0 when never incremented). */
+async function counter(
+  name: string,
+  labels: Record<string, string>,
+): Promise<number> {
+  const metric = (await registry.getMetricsAsJSON()).find(
+    (m) => m.name === name,
+  );
+  return (metric?.values ?? [])
+    .filter((v) => Object.entries(labels).every(([k, x]) => v.labels[k] === x))
+    .reduce((sum, v) => sum + v.value, 0);
+}
 
 describe('BFF session (integration)', () => {
   let h: Harness;
@@ -159,6 +173,82 @@ describe('BFF session (integration)', () => {
       .send();
     expect(down.status).toBe(204);
     expect(setCookies(down)).toHaveLength(2);
+  });
+
+  // Review findings (ultrareview): a successful logout (ledger answers 204
+  // without a body) was counted as outcome="bad_body", and a failed revocation
+  // was swallowed without any signal.
+  it('a successful logout is no failed upstream call and counts as revoked', async () => {
+    const badBody = { upstream: 'ledger', outcome: 'bad_body' };
+    const revoked = { outcome: 'revoked' };
+    const before = [
+      await counter('bff_upstream_requests_total', badBody),
+      await counter('bff_session_revocations_total', revoked),
+    ];
+    h.ledger.reply(() => ({ status: 204, body: undefined }));
+    const res = await h
+      .http()
+      .post('/auth/logout')
+      .set(CSRF)
+      .set('Cookie', `bff_rt=${encodeURIComponent(tokenPair().refreshToken)}`)
+      .send();
+    expect(res.status).toBe(204);
+    expect(await counter('bff_upstream_requests_total', badBody)).toBe(
+      before[0],
+    );
+    expect(await counter('bff_session_revocations_total', revoked)).toBe(
+      before[1] + 1,
+    );
+  });
+
+  it.each([503, 429])(
+    'logout counts a failed revocation (ledger %i) but still clears the cookies',
+    async (status) => {
+      const failed = { outcome: 'failed' };
+      const before = await counter('bff_session_revocations_total', failed);
+      h.ledger.reply(() => ({ status, body: { message: 'no' } }));
+      const res = await h
+        .http()
+        .post('/auth/logout')
+        .set(CSRF)
+        .set('Cookie', `bff_rt=${encodeURIComponent(tokenPair().refreshToken)}`)
+        .send();
+      expect(res.status).toBe(204);
+      expect(setCookies(res)).toHaveLength(2);
+      expect(await counter('bff_session_revocations_total', failed)).toBe(
+        before + 1,
+      );
+    },
+  );
+
+  // Security review: logout was the only auth route without a BFF limit, so an
+  // anonymous flood could exhaust ledger's shared per-address bucket and stop
+  // every real revocation.
+  it('logout is rate limited per client address (31st attempt is 429)', async () => {
+    const out = () =>
+      h
+        .http()
+        .post('/auth/logout')
+        .set(CSRF)
+        .set('Cookie', `bff_rt=${encodeURIComponent(tokenPair().refreshToken)}`)
+        .send();
+    h.ledger.reply(() => ({ status: 204, body: undefined }));
+    for (let i = 0; i < 30; i++) expect((await out()).status).toBe(204);
+    const blocked = await out();
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers['retry-after']).toBeDefined();
+  });
+
+  it('logout does not call ledger for a cookie that is not shaped like a token', async () => {
+    const res = await h
+      .http()
+      .post('/auth/logout')
+      .set(CSRF)
+      .set('Cookie', 'bff_rt=not-a-token')
+      .send();
+    expect(res.status).toBe(204);
+    expect(setCookies(res)).toHaveLength(2);
+    expect(h.ledger.requests).toHaveLength(0);
   });
 
   it('GET /auth/session: 200 with a valid cookie, 401 without or with a forged one', async () => {

@@ -15,6 +15,13 @@ export const upstreamRequests = new Counter({
   registers: [registry],
 });
 
+export const sessionRevocations = new Counter({
+  name: 'bff_session_revocations_total',
+  help: 'Server-side refresh-token revocations on logout (revoked|failed). A failure leaves the token valid until it expires',
+  labelNames: ['outcome'] as const,
+  registers: [registry],
+});
+
 export const rateLimited = new Counter({
   name: 'bff_rate_limited_total',
   help: 'Requests refused with 429, by policy name',

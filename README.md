@@ -205,13 +205,14 @@ cd apps/<service> && npm run test:int  # integration tests against real Postgres
 
 | App | Unit | Integration |
 |---|---|---|
-| ledger-service | 217 | 179 |
-| payments-service | 266 | 105 (includes e2e against the real ledger) |
-| notifications-service | 132 | 26 |
-| bff | 102 | 88 |
-| frontend (vitest) | 70 | — |
+| ledger-service | 219 | 186 |
+| payments-service | 272 | 106 (includes e2e against the real ledger) |
+| notifications-service | 141 | 26 |
+| bff | 104 | 94 |
+| frontend (vitest) | 73 | — |
 
-(Counts as of step 11.) What they prove, mapped to spec §6: projection from events, zero-sum per operation and
+(Counts after the cloud-review fixes below; the integration numbers were run against compose Postgres, Redis and
+Kafka.) What they prove, mapped to spec §6: projection from events, zero-sum per operation and
 compensation at every saga step (unit); transfer with FX, failure after hold with compensation, a lost capture
 answer, a ledger crash between hold and capture, 12–50 parallel requests with one `Idempotency-Key`, 10 concurrent
 transfers of 30 from 100 → exactly 3 succeed, a 300-operation random run followed by global reconciliation, and the
@@ -422,11 +423,11 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
   (2) logout did not revoke the refresh token: new `POST /auth/logout` in
   ledger, called by the BFF (tests: `auth-refresh.int-spec.ts`, `session.int-spec.ts`);
   (3) emails were case-sensitive (look-alike accounts): DTOs lower-case and trim,
-  migration `LowercaseUserEmails` lower-cases existing rows (fails loudly on a
-  case-only duplicate instead of merging); (4) login skipped bcrypt for unknown
+  migration `LowercaseUserEmails` lower-cases existing rows (reworked in the
+  cloud-review round below: it no longer fails on a case-only duplicate); (4) login skipped bcrypt for unknown
   emails (timing oracle): a dummy hash is always compared; (5) raw-token
-  WebSocket login was on when `WS_TOKEN_AUTH_ENABLED` was unset: now off unless
-  `true`. Changed existing tests: `rate-limit.spec.ts` (AuthController now has
+  WebSocket login was meant to be off unless `WS_TOKEN_AUTH_ENABLED=true`, but
+  the validated default was still `'true'` (really fixed in the cloud-review round below). Changed existing tests: `rate-limit.spec.ts` (AuthController now has
   a `logout` route), `realtime.server.spec.ts` and notifications
   `integration/helpers.ts` (enable raw-token login explicitly, they test that path).
   Not fixed, accepted: a `placeHold` whose answer is lost and still commits in
@@ -434,6 +435,70 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
   expires (`HOLD_EXPIRES_SECONDS`, no money lost); `deposit`/`withdraw` keep the
   starter's optional `Idempotency-Key`; `npm audit` reports advisories in
   Next 14.2.35 (fix needs a major upgrade) and in transitive Nest 10 deps.
+
+- **Cloud review of the audit fixes (ultrareview, 10 findings, all handled).**
+  Each one has a test that was shown red first.
+  1. *Raw-token WebSocket login was still on by default* (notifications): the
+     validated env default was `'true'`, so an unset variable kept the legacy
+     path. Default is now `'false'` (tickets only); with it `JWT_TICKET_PUBLIC_KEY_FILES`
+     is required at startup. Tests: `env.validation.spec.ts`.
+  2. *Split events were labelled `other` in the consumer metrics*: the four
+     `Split*` types are in `KNOWN_TYPES`. Test: `event-processor.spec.ts`.
+  3. *Every successful BFF logout was counted as an unusable upstream answer*
+     (`bad_body`, the label reserved for "a money POST may have been applied"):
+     ledger's logout answers `204` with no body. `UpstreamRequest.emptyBodyOk`
+     marks calls where an empty 2xx is the success; the default is unchanged,
+     so money POSTs keep the "outcome unknown" protection. The blanket
+     `catch {}` is gone: a failed revocation (ledger down, breaker open, 429)
+     is logged and counted in `bff_session_revocations_total{outcome="failed"}`;
+     the cookies are still cleared either way.
+  4. *Logout revocation silently stopped above 60 logouts a minute*: the route
+     shared the per-address `refresh` limit and every BFF call comes from one
+     address. Logout now has its own policy: 10 per minute per refresh token (a
+     new `token` throttler keyed by a SHA-256 of the token, never the token) and
+     a 3000/min per-address flood backstop. Security review follow-up: the BFF's
+     own `/auth/logout` had no limit, so an anonymous flood could have used up
+     ledger's shared per-address bucket; it now has 30/min per client address and
+     skips the upstream call for a cookie that is not shaped like a JWT. The same shared-address weakness
+     exists for `POST /auth/refresh` (60/min for all users behind the BFF): a
+     failure there is visible (the user is logged out), so it is only listed
+     under limitations.
+  5. *Lower-casing migration*: it used SQL `lower()`, which differs from the
+     JS `toLowerCase()` the DTOs use outside ASCII (e.g. `İ`), and it aborted
+     on case-only duplicates, so ledger could not start. It now normalises with
+     the same function as the DTOs (`auth/normalize-email.ts`, shared by all email DTOs) in
+     id-ordered pages. If the normal form is already taken by another account
+     the row is left unchanged, nothing is merged or deleted, and the user ids
+     (not the addresses) are logged as a warning. **Residual risk:** a skipped
+     account cannot log in any more (login normalises its input, so it reaches
+     the other account, or none), and its wallet stays untouched but unreachable
+     until an operator renames or merges the accounts by hand. Nothing is lost
+     and nobody can register the skipped spelling's normal form while its owner
+     exists, so there is no takeover path. Deployments with no case-only
+     duplicates (the expected case) are unaffected. Test:
+     `migration-lowercase-emails.int-spec.ts`.
+  6. *Deadlock between paying a share and the saga's `COMPLETED` transaction*:
+     the saga locks transfer row, then bill row, then share row; `pay()` locked
+     the share and then waited (in `INSERT ... ON CONFLICT`) for the transfer
+     row the saga had already updated. `pay()` now never waits for a transfer
+     row while it holds the share lock: under the lock it reads the share's
+     live transfer without locking (MVCC reads never block); a same-key retry
+     returns that transfer, any other attempt is `409`; the INSERT only runs
+     when no live transfer exists, and nobody else can create one while the
+     share is locked. Test: `split-pay.int-spec.ts`, which holds the saga's
+     transaction open between its two steps (before the fix: `deadlock detected`).
+  7. *Initiator's bill page polled a transfer it does not own* (404 forever,
+     row stuck on "Створено"): progress is only followed for the participant's
+     own share; the initiator reloads the bill on a live `split.paid` /
+     `split.settled` event for that bill (and after a reconnect).
+  8. *Five hand-written outbox `INSERT`s* are one `writeOutbox` helper
+     (`outbox/write-outbox.ts`); `EVENTS_TOPIC` moved there.
+  9. *Three copies of the `traceparent` validation* are one `resolveTraceparent`.
+  Changed existing tests: notifications `env.validation.spec.ts` (`base` gained
+  `JWT_TICKET_PUBLIC_KEY_FILES`; the production test now sets
+  `WS_TOKEN_AUTH_ENABLED=true` explicitly to prove the refusal); ledger
+  `rate-limit.spec.ts` gained assertions for logout, nothing removed. API
+  changes: none (logout still `204`; a repeated token is `429` after 10 a minute).
 
 - `getOrCreateForUser` can create duplicate wallets for one user and currency
   under concurrency (no unique `(ownerId, currency)` constraint). **Fixed in
@@ -1623,6 +1688,10 @@ test: each item is either untested or deliberately accepted.
 - The per-account login limit also counts
   successful logins; the breaker's 503 carries no `Retry-After`. The legacy raw-token WebSocket login still exists in
   notifications behind `WS_TOKEN_AUTH_ENABLED` (off by default, refused in production), unused by the UI.
+- `POST /auth/refresh` in ledger is limited to 60 a minute per socket address, and all BFF traffic shares one
+  address, so under load refreshes are throttled together (visible: users are logged out, unlike logout, which now
+  has a per-token limit). Fix: key it by refresh token like logout. Accounts whose emails differed only by case
+  before the lower-casing migration keep their old spelling and need a manual merge (the migration logs their ids).
 - Safari rejects `Secure` cookies on `http://localhost`. Production needs https/wss.
 - No Playwright suite in CI; the headless-Chrome run of the Split Bill flow is manual and not in the repository.
   Not clicked through in the UI: paying the last share to `SETTLED`, custom-amount mode, the unknown-outcome retry

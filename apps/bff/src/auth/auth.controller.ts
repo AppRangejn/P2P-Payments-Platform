@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   HttpCode,
+  Logger,
   Post,
   Req,
   Res,
@@ -17,6 +18,7 @@ import {
   RateLimitGuard,
   POLICIES,
 } from '../rate-limit/rate-limit.guard';
+import { sessionRevocations } from '../observability/metrics';
 import { Upstreams } from '../upstream/upstreams';
 import { relay } from '../upstream/proxy';
 import { UpstreamResponse } from '../upstream/upstream.client';
@@ -54,10 +56,13 @@ function isTokenPair(body: unknown): body is TokenPair {
  * issues tokens); the BFF turns the returned token pair into httpOnly cookies
  * so JavaScript never sees a token. Refresh rotation stays ledger's job.
  */
+const JWT_SHAPE = /^[\w-]{1,2048}\.[\w-]{1,2048}\.[\w-]{1,2048}$/;
+
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
   private readonly secure: boolean;
+  private readonly logger = new Logger(AuthController.name);
 
   constructor(
     private readonly upstreams: Upstreams,
@@ -131,6 +136,8 @@ export class AuthController {
 
   @Post('logout')
   @HttpCode(204)
+  @UseGuards(RateLimitGuard)
+  @RateLimit(POLICIES.logout)
   @ApiOperation({
     summary: 'End the session: revoke the refresh token and clear the cookies',
   })
@@ -142,16 +149,29 @@ export class AuthController {
     // Best effort: the browser is logged out either way (cookies cleared
     // below), but when ledger is reachable the refresh token is also revoked
     // server-side, so a copy that leaked stays useless.
-    if (refreshToken) {
+    // Only something shaped like a JWT can be a refresh token: junk never
+    // costs an upstream call.
+    if (refreshToken && JWT_SHAPE.test(refreshToken)) {
       try {
-        await this.upstreams.ledger.request({
+        const up = await this.upstreams.ledger.request({
           method: 'POST',
           path: '/auth/logout',
           body: { refreshToken },
           correlationId: correlationOf(req),
+          // Ledger answers 204 with no body: that is the success case.
+          emptyBodyOk: true,
         });
-      } catch {
-        // Ledger down: nothing more to do; the token still expires on its own.
+        // A 4xx (e.g. 429) is an answer, not an exception: still not revoked.
+        if (up.status >= 300) throw new Error(`ledger answered ${up.status}`);
+        sessionRevocations.inc({ outcome: 'revoked' });
+      } catch (e) {
+        // Ledger down, breaker open, or rate-limited (429): the browser is
+        // logged out anyway, but the token stays valid until it expires, so
+        // make that visible (metric + log) instead of swallowing it.
+        sessionRevocations.inc({ outcome: 'failed' });
+        this.logger.warn(
+          `refresh token not revoked upstream (${(e as Error).name})`,
+        );
       }
     }
     clearSessionCookies(res, this.secure);

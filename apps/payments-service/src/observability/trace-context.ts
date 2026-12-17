@@ -17,6 +17,23 @@ export function currentTraceparent(): string | undefined {
   return carrier.traceparent;
 }
 
+// W3C Trace Context; anything else is dropped (it goes into events/logs).
+const TRACEPARENT = /^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/;
+
+/**
+ * The trace context to store with a new request: the active server span (it
+ * already continues a valid incoming header) or, when tracing is off, the
+ * incoming header if it is well-formed. One policy for every controller.
+ */
+export function resolveTraceparent(
+  header: string | undefined,
+): string | undefined {
+  return (
+    currentTraceparent() ??
+    (header !== undefined && TRACEPARENT.test(header) ? header : undefined)
+  );
+}
+
 /** Adds `traceparent` to outgoing headers (no-op when there is no active span). */
 export function injectTraceHeaders(
   headers: Record<string, string>,

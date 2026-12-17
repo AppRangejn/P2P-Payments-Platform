@@ -2,6 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import {
   EventProcessor,
   isDataRejection,
+  metricType,
 } from '../../src/consumer/event-processor';
 import { PermanentError } from '../../src/events/envelope';
 
@@ -19,6 +20,23 @@ function envelope(occurredAt: string): Buffer {
     }),
   );
 }
+
+describe('metricType', () => {
+  // Review finding (ultrareview): Split events were all labelled "other".
+  it.each([
+    'TransferCreated',
+    'BalanceChanged',
+    'SplitBillCreated',
+    'SplitSharePaid',
+    'SplitBillSettled',
+    'SplitShareOverdue',
+  ])('%s keeps its own metric label', (type) => {
+    expect(metricType(type)).toBe(type);
+  });
+  it('an unknown type is one bounded label, not a new series', () => {
+    expect(metricType('SomethingNew')).toBe('other');
+  });
+});
 
 describe('isDataRejection', () => {
   it.each([['22008'], ['22003'], ['23514']])('%s is permanent', (code) => {

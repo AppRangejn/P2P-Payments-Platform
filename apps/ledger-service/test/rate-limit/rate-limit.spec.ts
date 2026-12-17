@@ -6,6 +6,7 @@ import {
   emailTracker,
   RATE_LIMIT_NAMES,
   RATE_LIMITS,
+  tokenTracker,
   userTracker,
 } from '../../src/rate-limit/rate-limit.policy';
 import { RedisThrottlerStorage } from '../../src/rate-limit/redis-throttler.storage';
@@ -38,6 +39,15 @@ describe('rate-limit trackers', () => {
     expect(emailTracker({ body: { email: ['a@b.c'] } })).toBe(empty);
   });
 
+  it('keys logout limits by a hash of the refresh token, never the token itself', () => {
+    const a = tokenTracker({ body: { refreshToken: 'tok-a' } });
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    expect(tokenTracker({ body: { refreshToken: 'tok-b' } })).not.toBe(a);
+    expect(tokenTracker({ body: { refreshToken: 'tok-a' } })).toBe(a);
+    // Junk shares one bucket; it is a 400/204 anyway.
+    expect(tokenTracker({})).toBe(tokenTracker({ body: { refreshToken: 7 } }));
+  });
+
   it('keys money limits by the authenticated user id', () => {
     expect(userTracker({ user: { userId: 'u-1' } })).toBe('u-1');
     expect(userTracker({})).toBe('anonymous');
@@ -66,6 +76,21 @@ describe('rate-limit coverage', () => {
       AuthController.prototype.login,
     );
     expect([...declared].sort()).toEqual(['email', 'ip']);
+  });
+
+  // Review finding (ultrareview): every BFF logout shares one socket address,
+  // so a tight per-address limit silently stopped revocation under load.
+  it('logout is limited per token; the address limit is only a high flood backstop', () => {
+    const declared = Reflect.getMetadata(
+      RATE_LIMIT_NAMES,
+      AuthController.prototype.logout,
+    );
+    expect([...declared].sort()).toEqual(['ip', 'token']);
+    expect(RATE_LIMITS.logout.ip.limit).toBeGreaterThanOrEqual(1000);
+    expect(RATE_LIMITS.logout.ip.limit).toBeGreaterThan(
+      RATE_LIMITS.refresh.ip.limit * 10,
+    );
+    expect(RATE_LIMITS.logout.token).toEqual({ limit: 10, ttl: 60_000 });
   });
 
   it('deposit and withdraw are limited per user', () => {

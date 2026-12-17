@@ -31,6 +31,12 @@ export interface UpstreamRequest {
   /** A POST with an Idempotency-Key is safe to repeat; one without is not. */
   idempotencyKey?: string;
   correlationId?: string;
+  /**
+   * The upstream answers this call with no body on success (e.g. 204). Only
+   * then is an empty 2xx a success; otherwise an empty 2xx POST answer is
+   * "applied but unusable" (the caller has no id to poll).
+   */
+  emptyBodyOk?: boolean;
 }
 
 export interface UpstreamResponse {
@@ -117,7 +123,8 @@ export class UpstreamClient {
               req.method === 'POST' &&
               res.status >= 200 &&
               res.status < 300 &&
-              res.body === undefined
+              res.body === undefined &&
+              !req.emptyBodyOk
             ) {
               // Applied (2xx) but the answer is unusable (not JSON / too big):
               // the caller would get no id to poll, so say the result is unknown.

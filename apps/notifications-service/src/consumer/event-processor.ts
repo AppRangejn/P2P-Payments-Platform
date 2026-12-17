@@ -24,6 +24,10 @@ const KNOWN_TYPES = new Set([
   'TransferCompleted',
   'TransferFailed',
   'BalanceChanged',
+  'SplitBillCreated',
+  'SplitSharePaid',
+  'SplitBillSettled',
+  'SplitShareOverdue',
 ]);
 
 export function metricType(type: string): string {

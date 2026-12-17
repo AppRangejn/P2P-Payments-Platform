@@ -48,6 +48,23 @@ export function SplitBillDetail({
     if (rt.epoch > 0) void refetch();
   }, [rt.epoch]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The initiator does not own the participants' transfers (GET /transfers/:id
+  // is 404 for them) and gets no transfer.status pushes, so they follow the
+  // BILL instead: a split.paid / split.settled event for it means "reload".
+  const seenEvents = useRef(new Set<string>());
+  useEffect(() => {
+    if (bill.role !== 'initiator') return;
+    const fresh = rt.liveActivity.filter(
+      (a) =>
+        a.billId === initial.id &&
+        (a.type === 'split.paid' || a.type === 'split.settled') &&
+        !seenEvents.current.has(a.id),
+    );
+    if (fresh.length === 0) return;
+    fresh.forEach((a) => seenEvents.current.add(a.id));
+    void refetch();
+  }, [rt.liveActivity]); // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <section aria-label="Спільний рахунок">
       <h2>{bill.title ?? `Рахунок ${bill.id.slice(0, 8)}`}</h2>
@@ -96,10 +113,14 @@ function ShareRow({
   const [pending, setPending] = useState(false);
   const attempt = useRef(new IdempotentAttempt());
   const inFlight = useRef(false);
-  // A share can already have a live transfer (started earlier or in another tab).
+  // A share can already have a live transfer (started earlier or in another
+  // tab). Only its payer owns that transfer: for the initiator the id belongs
+  // to someone else (404 on every poll), so it is never followed.
   const { transfer, setTransfer, state, terminal, reason } =
     useTransferProgress(
-      share.transferId && share.status === 'UNPAID'
+      bill.role === 'participant' &&
+        share.transferId &&
+        share.status === 'UNPAID'
         ? { id: share.transferId, state: 'CREATED' }
         : null,
     );

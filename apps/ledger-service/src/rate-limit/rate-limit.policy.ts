@@ -12,6 +12,10 @@ import { createHash } from 'crypto';
  * - `email`: the login target, case-insensitive, hashed. This is what stops
  *   password guessing from many addresses. Side effect: someone can lock a
  *   known address out of login for the window (accepted, see ADR 0006).
+ * - `token`: the refresh token being revoked (hashed). Logout comes from the
+ *   BFF for every user, so a per-address limit would throttle all users
+ *   together and silently stop revocation under load; the address limit for
+ *   logout is only a high flood backstop.
  * - `user`: the authenticated user id, so one user cannot flood money commands.
  */
 const MINUTE = 60_000;
@@ -24,14 +28,19 @@ export const RATE_LIMITS = {
     email: { limit: 10, ttl: 15 * MINUTE },
   },
   refresh: { ip: { limit: 60, ttl: MINUTE } },
+  logout: {
+    ip: { limit: 3000, ttl: MINUTE },
+    token: { limit: 10, ttl: MINUTE },
+  },
   money: { user: { limit: 30, ttl: MINUTE } },
 } as const;
 
-export type ThrottlerName = 'ip' | 'email' | 'user';
+export type ThrottlerName = 'ip' | 'email' | 'user' | 'token';
 export const THROTTLER_NAMES: readonly ThrottlerName[] = [
   'ip',
   'email',
   'user',
+  'token',
 ];
 
 /** Route metadata: which named throttlers apply to a handler. */
@@ -46,6 +55,13 @@ export function emailTracker(req: Record<string, unknown>): string {
   const normalized =
     typeof email === 'string' ? email.trim().toLowerCase().slice(0, 320) : '';
   return createHash('sha256').update(normalized).digest('hex');
+}
+
+/** Hashed: the refresh token is a credential and must not sit in Redis keys. */
+export function tokenTracker(req: Record<string, unknown>): string {
+  const body = req.body as { refreshToken?: unknown } | undefined;
+  const token = typeof body?.refreshToken === 'string' ? body.refreshToken : '';
+  return createHash('sha256').update(token).digest('hex');
 }
 
 export function userTracker(req: Record<string, unknown>): string {
@@ -68,6 +84,7 @@ export function RateLimit(policy: Policy): MethodDecorator & ClassDecorator {
       ...p,
       ...(name === 'email' ? { getTracker: emailTracker } : {}),
       ...(name === 'user' ? { getTracker: userTracker } : {}),
+      ...(name === 'token' ? { getTracker: tokenTracker } : {}),
     };
   }
   return applyDecorators(

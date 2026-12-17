@@ -27,7 +27,7 @@ import { Response } from 'express';
 import { AuthUser } from '../auth/jwt.strategy';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { parseCorrelationId, parseIdempotencyKey } from '../common/idempotency';
-import { currentTraceparent } from '../observability/trace-context';
+import { resolveTraceparent } from '../observability/trace-context';
 import { RATE_LIMITS, RateLimit } from '../rate-limit/rate-limit.policy';
 import {
   CreateSplitBillDto,
@@ -39,7 +39,6 @@ interface AuthenticatedRequest {
   user: AuthUser;
 }
 
-const TRACEPARENT = /^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/;
 const MAX_LIMIT = 50;
 
 @ApiTags('split-bills')
@@ -60,8 +59,15 @@ export class SplitController {
   @HttpCode(201)
   @ApiOperation({ summary: 'Create a group bill (idempotent)' })
   @ApiHeader({ name: 'Idempotency-Key', required: true })
-  @ApiResponse({ status: 200, description: 'Replay of an earlier request with the same key' })
-  @ApiResponse({ status: 422, description: 'Rule violation, unknown participant, or same key with a different body' })
+  @ApiResponse({
+    status: 200,
+    description: 'Replay of an earlier request with the same key',
+  })
+  @ApiResponse({
+    status: 422,
+    description:
+      'Rule violation, unknown participant, or same key with a different body',
+  })
   @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
   async create(
     @Request() req: AuthenticatedRequest,
@@ -84,11 +90,7 @@ export class SplitController {
       email: req.user.email,
       idempotencyKey: key,
       correlationId: correlation,
-      traceparent:
-        currentTraceparent() ??
-        (traceparent !== undefined && TRACEPARENT.test(traceparent)
-          ? traceparent
-          : undefined),
+      traceparent: resolveTraceparent(traceparent),
     });
     res.setHeader('Location', `/split-bills/${bill.id}`);
     if (replayed) {
@@ -100,9 +102,17 @@ export class SplitController {
 
   @Get()
   @ApiOperation({ summary: 'My bills (as initiator and/or participant)' })
-  @ApiQuery({ name: 'role', required: false, enum: ['initiator', 'participant'] })
+  @ApiQuery({
+    name: 'role',
+    required: false,
+    enum: ['initiator', 'participant'],
+  })
   @ApiQuery({ name: 'limit', required: false, description: '1-50, default 20' })
-  @ApiQuery({ name: 'cursor', required: false, description: 'Opaque cursor from a previous page' })
+  @ApiQuery({
+    name: 'cursor',
+    required: false,
+    description: 'Opaque cursor from a previous page',
+  })
   list(
     @Request() req: AuthenticatedRequest,
     @Query('role') role?: string,
@@ -154,11 +164,7 @@ export class SplitController {
       userId: req.user.userId,
       idempotencyKey: key,
       correlationId: correlation,
-      traceparent:
-        currentTraceparent() ??
-        (traceparent !== undefined && TRACEPARENT.test(traceparent)
-          ? traceparent
-          : undefined),
+      traceparent: resolveTraceparent(traceparent),
     });
     res.setHeader('Location', `/transfers/${transfer.id}`);
     if (replayed) res.setHeader('Idempotent-Replayed', 'true');
@@ -166,7 +172,9 @@ export class SplitController {
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'One of my bills (a participant sees only their own share)' })
+  @ApiOperation({
+    summary: 'One of my bills (a participant sees only their own share)',
+  })
   @ApiResponse({ status: 404, description: 'Not found or not mine' })
   get(
     @Request() req: AuthenticatedRequest,

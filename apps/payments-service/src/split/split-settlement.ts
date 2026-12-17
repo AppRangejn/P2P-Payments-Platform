@@ -1,7 +1,6 @@
-import { randomUUID } from 'crypto';
 import { Currency } from '../money/currencies';
 import { formatMinor } from '../money/money';
-import { EVENTS_TOPIC } from '../transfers/transfers.service';
+import { writeOutbox } from '../outbox/write-outbox';
 import { billStatus } from './split-domain';
 
 /** Minimal handle on the saga's open transaction (same shape as its writeEvent). */
@@ -115,17 +114,5 @@ async function emit(
   type: string,
   payload: Record<string, unknown>,
 ): Promise<void> {
-  await tx.query(
-    `INSERT INTO outbox
-       (event_id, topic, message_key, type, schema_version, payload, headers)
-     VALUES ($1, $2, $3, $4, 1, $5::jsonb, $6::jsonb)`,
-    [
-      randomUUID(),
-      EVENTS_TOPIC,
-      billId,
-      type,
-      JSON.stringify(payload),
-      JSON.stringify(headers),
-    ],
-  );
+  await writeOutbox(tx, { type, key: billId, payload, headers });
 }

@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { TransferWorker } from '../../src/saga/transfer-worker';
+import { settleShare } from '../../src/split/split-settlement';
 import { FakeLedger } from './fake-ledger';
 import { TestApp, api, createTestApp } from './helpers';
 
@@ -192,6 +193,47 @@ describe('split bills: paying shares (real Postgres + fake ledger)', () => {
     await drain();
     expect(ledger.effects.hold).toBe(1);
     expect(ledger.effects.capture).toBe(1);
+    expect(await count(`SELECT count(*)::int AS n FROM transfers`)).toBe(1);
+    await expectInvariant();
+  });
+
+  // Review finding (ultrareview): pay() held the share lock and then waited for
+  // the transfer row that the saga's COMPLETED transaction had already updated,
+  // while that transaction waited for the share lock: a lock cycle (40P01).
+  it('paying while the saga completes the same transfer never deadlocks', async () => {
+    const b = await makeBill({ total: '10.00' }, ['bob@x.io']);
+    const share = b.shares[0];
+    const wallet = randomUUID();
+    const first = await pay('bob', b.id, share.id, 'k-race', wallet);
+    expect(first.status).toBe(202);
+
+    // The saga's COMPLETED transaction, held open between its two steps:
+    // the transfer row is updated, the share is not yet settled.
+    const saga = t.sql.createQueryRunner();
+    await saga.connect();
+    await saga.startTransaction();
+    await saga.query(
+      `UPDATE transfers SET state = 'COMPLETED', version = version + 1 WHERE id = $1`,
+      [first.body.id],
+    );
+    const racing = [
+      pay('bob', b.id, share.id, 'k-race', wallet), // a retry of the same key
+      pay('bob', b.id, share.id), // a second tab with a new key
+    ];
+    await sleep(300); // let both requests reach their locks
+    try {
+      await settleShare(saga, share.id, {});
+      await saga.commitTransaction();
+    } catch (e) {
+      await saga.rollbackTransaction();
+      throw e;
+    } finally {
+      await saga.release();
+    }
+    const [retry, other] = await Promise.all(racing);
+    expect(retry.status).toBe(202);
+    expect(retry.body.id).toBe(first.body.id);
+    expect(other.status).toBe(409);
     expect(await count(`SELECT count(*)::int AS n FROM transfers`)).toBe(1);
     await expectInvariant();
   });

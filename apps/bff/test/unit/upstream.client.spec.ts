@@ -40,6 +40,27 @@ function make(
   return { client, sleep, advance: (ms: number) => (now += ms) };
 }
 
+describe('UpstreamClient: empty 2xx answers', () => {
+  // Review finding (ultrareview): ledger's logout answers 204 without a body,
+  // which was reported as "applied but unusable" (502 + bad_body metric).
+  const post = { method: 'POST', path: '/auth/logout', body: {} } as const;
+
+  it('a 204 without a body is a success when the caller expects no body', async () => {
+    const f = jest.fn().mockResolvedValue(res(204));
+    const { client } = make(f);
+    const out = await client.request({ ...post, emptyBodyOk: true });
+    expect(out.status).toBe(204);
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it('without that flag an empty 2xx POST answer stays "outcome unknown" (502)', async () => {
+    const { client } = make(jest.fn().mockResolvedValue(res(204)));
+    await expect(client.request(post)).rejects.toBeInstanceOf(
+      BadGatewayException,
+    );
+  });
+});
+
 describe('UpstreamClient', () => {
   it('forwards the token, key and correlation id; returns status, headers, body', async () => {
     const f = jest

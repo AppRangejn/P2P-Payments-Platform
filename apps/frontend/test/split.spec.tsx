@@ -13,6 +13,7 @@ const rt = {
   connection: { status: 'online' } as ConnectionState,
   epoch: 0,
   transferStatuses: {} as Record<string, unknown>,
+  liveActivity: [] as unknown[],
 };
 vi.mock('@/lib/bff-context', () => ({
   useBff: () => ({ request, refreshOnce: vi.fn() }),
@@ -59,6 +60,7 @@ beforeEach(() => {
   rt.connection = { status: 'online' };
   rt.epoch = 0;
   rt.transferStatuses = {};
+  rt.liveActivity = [];
   Object.defineProperty(window, 'location', {
     value: { assign: vi.fn() },
     writable: true,
@@ -263,5 +265,64 @@ describe('SplitBillDetail', () => {
     rerender(<SplitBillDetail initial={bill()} wallets={[wallet]} />);
     await screen.findByText(/Закрито/);
     expect(request).toHaveBeenLastCalledWith(`/split-bills/${BILL}`);
+  });
+
+  // Review finding (ultrareview): the initiator was handed participants'
+  // transfer ids; GET /transfers/:id is 404 for them (not the owner), so the
+  // row sat on "Створено" and the browser polled a 404 forever.
+  it("the initiator never follows a participant's transfer (no polling of a foreign id)", async () => {
+    vi.useFakeTimers();
+    try {
+      const b = bill({ role: 'initiator' });
+      b.shares[0].transferId = 'tr-of-bob';
+      render(<SplitBillDetail initial={b} wallets={[wallet]} />);
+      expect(screen.queryByText('Створено')).toBeNull();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(request).not.toHaveBeenCalledWith('/transfers/tr-of-bob');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('the initiator refreshes the bill when a split.paid event for it arrives', async () => {
+    const b = bill({ role: 'initiator' });
+    b.shares[0].transferId = 'tr-of-bob';
+    const paid = bill({ role: 'initiator', status: 'SETTLED' });
+    paid.shares[0].status = 'PAID';
+    request.mockResolvedValue(paid);
+    const { rerender } = render(
+      <SplitBillDetail initial={b} wallets={[wallet]} />,
+    );
+    expect(request).not.toHaveBeenCalled();
+    rt.liveActivity = [
+      {
+        id: '7',
+        type: 'split.paid',
+        transferId: null,
+        billId: BILL,
+        payload: {},
+        occurredAt: '2026-12-17T10:00:00Z',
+      },
+    ];
+    rerender(<SplitBillDetail initial={b} wallets={[wallet]} />);
+    await screen.findByText(/Закрито/);
+    expect(request).toHaveBeenCalledWith(`/split-bills/${BILL}`);
+  });
+  it('an event about another bill does not trigger a refetch', () => {
+    const b = bill({ role: 'initiator' });
+    const { rerender } = render(
+      <SplitBillDetail initial={b} wallets={[wallet]} />,
+    );
+    rt.liveActivity = [
+      {
+        id: '8',
+        type: 'split.paid',
+        transferId: null,
+        billId: '99999999-9999-4999-8999-999999999999',
+        payload: {},
+        occurredAt: '2026-12-17T10:00:00Z',
+      },
+    ];
+    rerender(<SplitBillDetail initial={b} wallets={[wallet]} />);
+    expect(request).not.toHaveBeenCalled();
   });
 });

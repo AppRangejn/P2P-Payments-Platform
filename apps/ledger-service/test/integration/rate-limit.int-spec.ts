@@ -97,6 +97,24 @@ describe('Rate limits (integration, Redis)', () => {
     expect((await refresh()).status).toBe(429);
   });
 
+  it('logout: users behind one address (the BFF) are not throttled together', async () => {
+    const out = (refreshToken: string) =>
+      api(t.baseUrl, 'POST', '/auth/logout', undefined, { refreshToken });
+    // 61 different sessions from one address: all revoked (204), none 429.
+    for (let i = 0; i < 61; i++) {
+      expect((await out(`session-${i}`)).status).toBe(204);
+    }
+  });
+
+  it('logout: repeating one token is limited (10 per minute)', async () => {
+    const out = () =>
+      api(t.baseUrl, 'POST', '/auth/logout', undefined, {
+        refreshToken: 'same-token',
+      });
+    for (let i = 0; i < 10; i++) expect((await out()).status).toBe(204);
+    expect((await out()).status).toBe(429);
+  });
+
   describe('deposit', () => {
     const deposit = (token: string, walletId: string) =>
       api(t.baseUrl, 'POST', `/wallets/${walletId}/deposit`, token, {

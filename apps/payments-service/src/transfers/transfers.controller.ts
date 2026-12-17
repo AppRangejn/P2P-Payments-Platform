@@ -27,14 +27,11 @@ import { parseCorrelationId, parseIdempotencyKey } from '../common/idempotency';
 import { RATE_LIMITS, RateLimit } from '../rate-limit/rate-limit.policy';
 import { CreateTransferDto } from './dto/create-transfer.dto';
 import { TransfersService } from './transfers.service';
-import { currentTraceparent } from '../observability/trace-context';
+import { resolveTraceparent } from '../observability/trace-context';
 
 interface AuthenticatedRequest {
   user: AuthUser;
 }
-
-// W3C Trace Context; anything else is dropped (it goes into events/logs).
-const TRACEPARENT = /^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/;
 
 @ApiTags('transfers')
 @ApiBearerAuth('user-token')
@@ -58,9 +55,18 @@ export class TransfersController {
   @HttpCode(202)
   @ApiOperation({ summary: 'Start a transfer (saga runs in the background)' })
   @ApiHeader({ name: 'Idempotency-Key', required: true })
-  @ApiResponse({ status: 202, description: 'Accepted; poll GET /transfers/:id' })
-  @ApiResponse({ status: 400, description: 'Invalid body or missing Idempotency-Key' })
-  @ApiResponse({ status: 422, description: 'Same key with a different body, or a rule violation' })
+  @ApiResponse({
+    status: 202,
+    description: 'Accepted; poll GET /transfers/:id',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid body or missing Idempotency-Key',
+  })
+  @ApiResponse({
+    status: 422,
+    description: 'Same key with a different body, or a rule violation',
+  })
   @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
   async create(
     @Request() req: AuthenticatedRequest,
@@ -82,11 +88,7 @@ export class TransfersController {
       correlationId: correlation,
       // The server span (when tracing is on) already continues a valid
       // incoming traceparent; the header is the fallback when it is off.
-      traceparent:
-        currentTraceparent() ??
-        (traceparent !== undefined && TRACEPARENT.test(traceparent)
-          ? traceparent
-          : undefined),
+      traceparent: resolveTraceparent(traceparent),
     });
     res.setHeader('Location', `/transfers/${transfer.id}`);
     if (replayed) res.setHeader('Idempotent-Replayed', 'true');

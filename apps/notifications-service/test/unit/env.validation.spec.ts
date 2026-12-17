@@ -8,6 +8,8 @@ const base = {
   DATABASE_NAME: 'n',
   JWT_ACCESS_PUBLIC_KEY_FILES: '/run/keys/public/access.pub',
   KAFKA_BROKERS: 'kafka:9092',
+  // Tickets are the default WebSocket login, so their key is required.
+  JWT_TICKET_PUBLIC_KEY_FILES: '/run/keys/public/ticket.pub',
 };
 
 describe('validateEnv', () => {
@@ -19,6 +21,25 @@ describe('validateEnv', () => {
       WS_ALLOWED_ORIGINS: '',
       WS_MAX_CONNECTIONS_PER_USER: 5,
     });
+  });
+
+  // Review finding (ultrareview): the default used to be 'true', so a
+  // deployment that left the variable unset still accepted raw access tokens.
+  it('raw-token WebSocket login is off unless explicitly enabled', () => {
+    expect(validateEnv(base).WS_TOKEN_AUTH_ENABLED).toBe('false');
+    expect(
+      validateEnv({ ...base, WS_TOKEN_AUTH_ENABLED: 'true' })
+        .WS_TOKEN_AUTH_ENABLED,
+    ).toBe('true');
+  });
+
+  it('tickets-only (the default) needs the ticket public key', () => {
+    const copy: Record<string, string> = { ...base };
+    delete copy.JWT_TICKET_PUBLIC_KEY_FILES;
+    expect(() => validateEnv(copy)).toThrow(/JWT_TICKET_PUBLIC_KEY_FILES/);
+    expect(() =>
+      validateEnv({ ...copy, WS_TOKEN_AUTH_ENABLED: 'true' }),
+    ).not.toThrow();
   });
 
   it('requires brokers only while the consumer is enabled', () => {
@@ -51,7 +72,12 @@ describe('validateEnv', () => {
 
   it('production refuses raw-token WebSocket login (tickets only)', () => {
     expect(() =>
-      validateEnv({ ...base, NODE_ENV: 'production', REDIS_HOST: 'redis' }),
+      validateEnv({
+        ...base,
+        NODE_ENV: 'production',
+        REDIS_HOST: 'redis',
+        WS_TOKEN_AUTH_ENABLED: 'true',
+      }),
     ).toThrow('WS_TOKEN_AUTH_ENABLED');
   });
 

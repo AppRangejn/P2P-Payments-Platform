@@ -5,11 +5,10 @@ import {
   OnApplicationShutdown,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { randomUUID } from 'crypto';
 import { DataSource } from 'typeorm';
 import { Currency } from '../money/currencies';
 import { formatMinor } from '../money/money';
-import { EVENTS_TOPIC } from '../transfers/transfers.service';
+import { writeOutbox } from '../outbox/write-outbox';
 
 interface DueShare {
   id: string;
@@ -125,12 +124,12 @@ export class SplitReminderWorker
           dueAt: share.due_at.toISOString(),
           reminderNumber: number,
         };
-        await tx.query(
-          `INSERT INTO outbox
-             (event_id, topic, message_key, type, schema_version, payload, headers)
-           VALUES ($1, $2, $3, 'SplitShareOverdue', 1, $4::jsonb, '{}'::jsonb)`,
-          [randomUUID(), EVENTS_TOPIC, share.bill_id, JSON.stringify(payload)],
-        );
+        // No request behind a reminder, so no correlation id / traceparent.
+        await writeOutbox(tx, {
+          type: 'SplitShareOverdue',
+          key: share.bill_id,
+          payload,
+        });
       }
       return due.length;
     });

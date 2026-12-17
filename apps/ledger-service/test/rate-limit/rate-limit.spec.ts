@@ -87,10 +87,26 @@ describe('rate-limit coverage', () => {
     );
     expect([...declared].sort()).toEqual(['ip', 'token']);
     expect(RATE_LIMITS.logout.ip.limit).toBeGreaterThanOrEqual(1000);
-    expect(RATE_LIMITS.logout.ip.limit).toBeGreaterThan(
-      RATE_LIMITS.refresh.ip.limit * 10,
-    );
     expect(RATE_LIMITS.logout.token).toEqual({ limit: 10, ttl: 60_000 });
+  });
+
+  // Audit finding: all BFF calls share one socket address, so a tight
+  // per-address limit on register/login/refresh let one client lock every
+  // other user out. The per-client limit lives in the BFF; here the address
+  // limit is only a flood backstop and the real limits are per email/token.
+  it('address limits on BFF-fronted auth routes are high backstops, not per-user limits', () => {
+    expect(RATE_LIMITS.register.ip.limit).toBeGreaterThanOrEqual(1000);
+    expect(RATE_LIMITS.login.ip.limit).toBeGreaterThanOrEqual(1000);
+    expect(RATE_LIMITS.refresh.ip.limit).toBeGreaterThanOrEqual(1000);
+  });
+
+  it('refresh is limited per token as well as per address', () => {
+    const declared = Reflect.getMetadata(
+      RATE_LIMIT_NAMES,
+      AuthController.prototype.refresh,
+    );
+    expect([...declared].sort()).toEqual(['ip', 'token']);
+    expect(RATE_LIMITS.refresh.token).toEqual({ limit: 10, ttl: 60_000 });
   });
 
   it('deposit and withdraw are limited per user', () => {

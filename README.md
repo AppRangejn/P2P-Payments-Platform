@@ -205,7 +205,7 @@ cd apps/<service> && npm run test:int  # integration tests against real Postgres
 
 | App | Unit | Integration |
 |---|---|---|
-| ledger-service | 219 | 186 |
+| ledger-service | 221 | 186 |
 | payments-service | 272 | 106 (includes e2e against the real ledger) |
 | notifications-service | 141 | 26 |
 | bff | 104 | 94 |
@@ -460,9 +460,9 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
      own `/auth/logout` had no limit, so an anonymous flood could have used up
      ledger's shared per-address bucket; it now has 30/min per client address and
      skips the upstream call for a cookie that is not shaped like a JWT. The same shared-address weakness
-     exists for `POST /auth/refresh` (60/min for all users behind the BFF): a
-     failure there is visible (the user is logged out), so it is only listed
-     under limitations.
+     exists for `POST /auth/refresh`, `/auth/login` and `/auth/register` (30/min,
+     60/min and 10/h for ALL users behind the BFF, so one client could lock the
+     rest out); fixed in the audit round below.
   5. *Lower-casing migration*: it used SQL `lower()`, which differs from the
      JS `toLowerCase()` the DTOs use outside ASCII (e.g. `İ`), and it aborted
      on case-only duplicates, so ledger could not start. It now normalises with
@@ -499,6 +499,20 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
   `WS_TOKEN_AUTH_ENABLED=true` explicitly to prove the refusal); ledger
   `rate-limit.spec.ts` gained assertions for logout, nothing removed. API
   changes: none (logout still `204`; a repeated token is `429` after 10 a minute).
+
+- **Audit round (2026-12-17), shared-address limits.** Red test first
+  (`rate-limit.spec.ts`: `RATE_LIMITS.refresh.token` missing, TS2339; address
+  limits asserted >= 1000). Fix: `register` 1000/h, `login` 3000/min and
+  `refresh` 3000/min per address as backstops, `refresh` also 10/min per token
+  hash. Changed existing tests: ledger unit "logout is limited per token" lost
+  the `logout.ip > refresh.ip * 10` comparison; int `rate-limit.int-spec.ts`
+  "login: spoofed X-Forwarded-For" now proves it through the per-email limit,
+  "register: 10 per hour" and "refresh: limited too" were replaced by "users
+  behind one address are not throttled together" and "refresh: one token 10/min".
+  Checked and consistent (no change): browser talks to the BFF directly with
+  `TRUST_PROXY_HOPS=0`; Server Component fetches use `cache: 'no-store'`; login
+  is limited per IP and per email in the BFF; feed cursors are digits-only (<=18);
+  no skipped tests; Split reminders and retention workers exist.
 
 - `getOrCreateForUser` can create duplicate wallets for one user and currency
   under concurrency (no unique `(ownerId, currency)` constraint). **Fixed in
@@ -883,9 +897,9 @@ ADR 0006. Counters are in Redis (shared by all instances) through
 
 | Route | Limit | Key |
 |---|---|---|
-| `POST /auth/register` | 10 / hour | socket address |
-| `POST /auth/login` | 30 / minute and 10 / 15 minutes | socket address; email (case-insensitive, hashed) |
-| `POST /auth/refresh` | 60 / minute | socket address |
+| `POST /auth/register` | 1000 / hour (flood backstop; per-client 10/min lives in the BFF) | socket address |
+| `POST /auth/login` | 3000 / minute (backstop) and 10 / 15 minutes | socket address; email (case-insensitive, hashed) |
+| `POST /auth/refresh` | 10 / minute and 3000 / minute (backstop) | SHA-256 of the refresh token; socket address |
 | `POST /wallets/:id/deposit`, `/withdraw` | 30 / minute each | authenticated user |
 
 Over the limit: **429** with `Retry-After-<throttler>` (seconds) and `X-RateLimit-*`
@@ -1688,9 +1702,10 @@ test: each item is either untested or deliberately accepted.
 - The per-account login limit also counts
   successful logins; the breaker's 503 carries no `Retry-After`. The legacy raw-token WebSocket login still exists in
   notifications behind `WS_TOKEN_AUTH_ENABLED` (off by default, refused in production), unused by the UI.
-- `POST /auth/refresh` in ledger is limited to 60 a minute per socket address, and all BFF traffic shares one
-  address, so under load refreshes are throttled together (visible: users are logged out, unlike logout, which now
-  has a per-token limit). Fix: key it by refresh token like logout. Accounts whose emails differed only by case
+- Ledger's per-address limits on register/login/refresh are now high flood backstops (BFF traffic shares one
+  address); per-client limits live in the BFF, per-account/per-token limits in ledger. A client calling ledger
+  directly is therefore limited per email/token, not per address, so ledger must stay private (compose binds it to
+  127.0.0.1). Accounts whose emails differed only by case
   before the lower-casing migration keep their old spelling and need a manual merge (the migration logs their ids).
 - Safari rejects `Secure` cookies on `http://localhost`. Production needs https/wss.
 - No Playwright suite in CI; the headless-Chrome run of the Split Bill flow is manual and not in the repository.

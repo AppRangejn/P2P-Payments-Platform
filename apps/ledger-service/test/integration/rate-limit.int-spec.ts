@@ -68,32 +68,41 @@ describe('Rate limits (integration, Redis)', () => {
   });
 
   it('login: a spoofed X-Forwarded-For does not open a new address bucket', async () => {
-    // 30 per minute per address; every request uses a different email and a
-    // different forged address, so only the address limit can trigger.
-    for (let i = 0; i < 30; i++) {
-      const res = await login(fresh(), { 'X-Forwarded-For': `10.0.0.${i}` });
+    // Express trust proxy is off: the forged header is ignored, so the same
+    // email still hits its per-email limit (10 per 15 min) whatever the header.
+    const email = fresh();
+    for (let i = 0; i < 10; i++) {
+      const res = await login(email, { 'X-Forwarded-For': `10.0.0.${i}` });
       expect(res.status).toBe(401);
     }
-    const next = await login(fresh(), { 'X-Forwarded-For': '203.0.113.9' });
+    const next = await login(email, { 'X-Forwarded-For': '203.0.113.9' });
     expect(next.status).toBe(429);
   });
 
-  it('register: 10 per hour per address', async () => {
-    const register = () =>
-      api(t.baseUrl, 'POST', '/auth/register', undefined, {
+  it('login/register/refresh: users behind one address (the BFF) are not throttled together', async () => {
+    for (let i = 0; i < 35; i++)
+      expect((await login(fresh())).status).toBe(401);
+    for (let i = 0; i < 12; i++) {
+      const res = await api(t.baseUrl, 'POST', '/auth/register', undefined, {
         email: fresh(),
         password: 'password123',
       });
-    for (let i = 0; i < 10; i++) expect((await register()).status).toBe(201);
-    expect((await register()).status).toBe(429);
+      expect(res.status).toBe(201);
+    }
+    for (let i = 0; i < 65; i++) {
+      const res = await api(t.baseUrl, 'POST', '/auth/refresh', undefined, {
+        refreshToken: `session-${i}`,
+      });
+      expect(res.status).toBe(401);
+    }
   });
 
-  it('refresh: limited too (an unlimited token oracle is still an oracle)', async () => {
+  it('refresh: repeating one token is limited (10 per minute)', async () => {
     const refresh = () =>
       api(t.baseUrl, 'POST', '/auth/refresh', undefined, {
         refreshToken: 'not-a-token',
       });
-    for (let i = 0; i < 60; i++) expect((await refresh()).status).toBe(401);
+    for (let i = 0; i < 10; i++) expect((await refresh()).status).toBe(401);
     expect((await refresh()).status).toBe(429);
   });
 

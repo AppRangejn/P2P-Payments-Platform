@@ -22,12 +22,18 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
 export const RATE_LIMITS = {
-  register: { ip: { limit: 10, ttl: HOUR } },
+  // Address limits below are flood backstops: every call arrives from the
+  // BFF's address, so the per-client limits live in the BFF (and per email /
+  // per token here). A tight shared limit would let one client lock out all.
+  register: { ip: { limit: 1000, ttl: HOUR } },
   login: {
-    ip: { limit: 30, ttl: MINUTE },
+    ip: { limit: 3000, ttl: MINUTE },
     email: { limit: 10, ttl: 15 * MINUTE },
   },
-  refresh: { ip: { limit: 60, ttl: MINUTE } },
+  refresh: {
+    ip: { limit: 3000, ttl: MINUTE },
+    token: { limit: 10, ttl: MINUTE },
+  },
   logout: {
     ip: { limit: 3000, ttl: MINUTE },
     token: { limit: 10, ttl: MINUTE },

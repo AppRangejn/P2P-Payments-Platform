@@ -205,7 +205,7 @@ cd apps/<service> && npm run test:int  # integration tests against real Postgres
 
 | App | Unit | Integration |
 |---|---|---|
-| ledger-service | 229 | 186 |
+| ledger-service | 231 | 186 |
 | payments-service | 277 | 106 (includes e2e against the real ledger) |
 | notifications-service | 141 | 26 |
 | bff | 108 | 94 |
@@ -424,7 +424,7 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
   Changed existing tests: both `money.spec.ts` (`1n USD->UAH at 0.5` now 0, the 1e23 boundary vector is `1e23 - 1`).
   (2) Parallel `POST /auth/register` of one email gave 500/502 (the loser hit the UNIQUE index); now 409
   (`auth.service.spec.ts`). (3) Registration password max is 72 **bytes** (bcrypt truncates after 72 bytes; `MaxBytes` counts UTF-8, so 40
-  Cyrillic letters are refused) in ledger and BFF; login keeps 128 characters. **Breaking API change:** register rejects
+  Cyrillic letters are refused) in ledger and BFF; login keeps 128 characters (now also enforced in ledger `LoginDto`, `login-dto.spec.ts`; before, only the BFF capped it). **Breaking API change:** register rejects
   passwords over 72 bytes. Deploy note for (1): a cross-currency transfer quoted before the rounding change and still
   in flight fails with `fx_mismatch` (terminal, hold released by compensation, nothing is debited without a credit). (4) Frontend: live
   activity capped at 200 and transfer statuses at 50 per tab (`messages-stores.spec.ts`). (5) Timestamps

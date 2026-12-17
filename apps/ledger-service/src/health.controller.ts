@@ -9,8 +9,8 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
 /**
- * Readiness for operators and the compose healthcheck: the process is up AND
- * its own database answers. A bounded `SELECT 1` (the probe must never hang)
+ * Readiness for operators and orchestrators: the process is up AND its own
+ * database answers. Compose deliberately keeps its TCP probe (README, issue 6). A bounded `SELECT 1` (the probe must never hang)
  * turns a dead database into a 503 instead of a "healthy" container. The
  * driver error is logged by the caller's logger, never returned.
  */

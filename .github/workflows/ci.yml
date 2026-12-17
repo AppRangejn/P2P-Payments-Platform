@@ -32,9 +32,12 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint:check
-      - name: Unit tests
+      - name: Unit tests (jest)
         if: matrix.app != 'frontend'
         run: npx jest --passWithNoTests
+      - name: Unit tests (vitest)
+        if: matrix.app == 'frontend'
+        run: npx vitest run
       - run: npm run build
 
   docker:

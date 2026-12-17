@@ -14,8 +14,8 @@ for app in "${APPS[@]}"; do
   (
     cd "$dir" || exit 1
     npm run -s typecheck && npm run -s lint:check || exit 1
-    # Frontend has no unit tests yet; Nest services may have none yet either.
-    if [ "$app" != "frontend" ]; then npx jest --passWithNoTests || exit 1; fi
+    # Frontend uses vitest; Nest services use jest (and may have no tests yet).
+    if [ "$app" = "frontend" ]; then npx vitest run || exit 1; else npx jest --passWithNoTests || exit 1; fi
   ) || failed+=("$app")
 done
 

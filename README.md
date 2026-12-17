@@ -8,8 +8,9 @@
 
 - `apps/ledger-service` — автентифікація (register/login/refresh) і базовий
   CRUD гаманців. Балансу гаманця бракує event sourcing — це частина завдання.
-- `apps/frontend` — сторінки логіну, реєстрації та список гаманців (Next.js
-  App Router, Server Component + API-роут-проксі для авторизації).
+- `apps/frontend` — Next.js App Router поверх BFF: сесія в httpOnly cookies, живі баланси
+  та переказ з ідемпотентним ключем, стрічка активності, admin-екран (деталі: розділ
+  «Frontend (step 8)»).
 
 ## Що ще НЕ реалізовано
 
@@ -17,7 +18,7 @@
   працюють (крок 6c), але саму сагу (виконання кроків, виклики ledger,
   компенсація) ще не реалізовано: перекази лишаються в `CREATED`.
 - `apps/notifications-service` — порожній Nest-проєкт, лише `/health`.
-- Форма переказу, split-рахунки, admin-екран на фронтенді.
+- Split-рахунки (бекенд і UI).
 
 ## Запуск
 
@@ -1230,3 +1231,69 @@ a minute (7 Jaeger queries each): accepted, admin-only and against an in-memory 
 
 **Tests / numbers.** BFF: unit 102, integration 75. Notifications: unit 124, integration 22. Others unchanged
 (payments 251/79, ledger 217/175).
+
+## Frontend: BFF session, live WebSocket, transfer form, feed, admin (step 8)
+
+**Server/Client boundary.** *Server Components* render the page shells and the first data: the wallet list, the
+first feed page (streamed in `<Suspense>`), the admin sections (reconciliation, traces, saga timings, each in its own
+`<Suspense>` with its own error box), and the role check on `/admin` (UX only; the BFF enforces the role). They fetch
+the BFF over the internal URL and forward the request cookies. *Client Components* own everything with a live channel
+or a user action: the `RealtimeProvider` (the only WebSocket), the wallet balances, the transfer form and its saga
+progress, the feed list with filters and "load more", the admin event-log form, login/register. They call the BFF
+from the browser with `credentials: 'include'` and the `X-Requested-With: bff` header. The transfer form is a
+Client Component and not a Server Action on purpose: the `Idempotency-Key` has to survive a failed attempt.
+
+**Session.** The browser never sees a token (`document.cookie` is empty, `localStorage` has no keys; checked in a
+real headless Chrome). Without the access cookie a request goes to `/session/refresh`, which renews the session
+through `POST /auth/refresh` or sends the user to `/login?next=...`; `next` is accepted only as a same-origin path.
+A 401 from a Server Component takes the same route; client calls do one single-flight refresh plus one retry.
+
+**Realtime and the reconnect indicator.** Flow: `POST /realtime/ticket` -> open the returned `url` -> first frame
+`{type:'auth', ticket}` -> `ready` -> `resume` from the last feed id the UI has. Every reconnect asks for a NEW ticket
+(tickets are single use). Backoff is exponential with full jitter capped at 30 s; a 4401 close gets one session
+refresh and then ends in "session expired"; 4403/4429 (and a 429 on the ticket) wait at least 15 s; 4400 stops.
+After every reconnect the wallets and the first feed page are refetched and an in-flight transfer is re-read, so the
+screen is correct even if pushes were missed. A badge in the header shows *Наживо* / *Перепідключення за N с (спроба n)*
+with "Спробувати зараз" / *Офлайн* / *Сесія завершилась* (`aria-live="polite"`). Balance pushes are applied per wallet
+only when `streamVersion` is newer than the last applied one; minor-unit strings are converted with BigInt (no floats).
+
+**Transfer form.** The idempotency key is created at the first submit and kept until a definite outcome (2xx or a
+non-retryable 4xx). A network error, 502, 503 or 504 means "outcome unknown": the form says so and the retry button
+reuses the same key, so the transfer cannot be created twice; if the user changes the amount or recipient a new key is
+used. A synchronous in-flight guard stops double clicks. The saga stepper follows `transfer.status` pushes and falls
+back to polling `GET /transfers/:id` (growing delay) while the socket is not online. Wallet creation is get-or-create
+on the ledger and needs no key; a small deposit field per wallet (the mock bank rail) is there only so the demo is usable.
+
+**Hardening.** CSP with a per-request nonce and `strict-dynamic` (middleware), `connect-src` limited to self, the BFF
+and the WebSocket origin, `frame-ancestors 'none'`, plus `nosniff`, `X-Frame-Options`, `Referrer-Policy`,
+`Permissions-Policy`. No `dangerouslySetInnerHTML`; payloads are shown as text only (a test feeds
+`<img onerror>` and checks nothing is injected). Errors show only the BFF's own `message` or a generic line. The login
+button stays disabled until hydration: found in the browser run that a submit before hydration is a native GET that
+would put the password in the URL.
+
+**Changes to starter code (breaking wiring, not API).** Removed `app/api/auth/login|register` route handlers and
+`lib/api.ts` (the browser/SSR now talk to the BFF; the old `accessToken`/`refreshToken` cookies are gone). The starter
+`/wallets` page moved into the `(app)` route group and was rewritten; `/login` and `/register` keep their routes and
+Ukrainian texts but call the BFF. `docker-compose.yml`: the frontend now depends on `bff` and no longer on ledger and
+payments; `.env.example` has `BFF_INTERNAL_URL`, `BFF_PUBLIC_URL`, `WS_PUBLIC_URL`, `JAEGER_UI_URL` instead of
+`LEDGER_SERVICE_URL`, `PAYMENTS_SERVICE_URL`, `NEXT_PUBLIC_WS_URL`. `scripts/check.sh` and CI now run the frontend unit
+tests (vitest; before, the frontend had none). No existing test was changed.
+
+**Tests.** 56 vitest tests (jsdom, fake socket/fetch/timers): money conversion (incl. values beyond 2^53), backoff
+bounds, safe redirects, idempotency-key lifecycle, message whitelist, balance `streamVersion` ordering, feed dedupe,
+the BFF client (CSRF header, one refresh for parallel 401s, no refresh loop), the reconnect state machine (new ticket per
+reconnect, 4401/4400/4429 paths, offline/online, heartbeat, stale socket after stop), and component tests (double click
+sends once, retry reuses the key, changed body gets a new key, failure vs unknown outcome, push-driven progress, polling
+fallback, feed filter/load more/live append/XSS, badge states, login redirect safety). A mutation check (new key on every
+submit) turns the retry test red. Run: `cd apps/frontend && npm test`.
+
+**Checked in a real browser (headless Chrome via DevTools, compose stack).** Register/login through the BFF, badge "Наживо"
+after the ticket handshake, a deposit made from outside appears on the open page without reload, a transfer from the form
+reaches COMPLETED from pushes, the feed renders and filters, `docker compose stop notifications-service` turns the badge
+amber ("Перепідключення за N с") and `start` brings it back to green with a new ticket, an admin (role set in ledger-db)
+sees the reconciliation card, traces and the wallet event log. Findings from this run: the pre-hydration native submit
+(fixed, see Hardening); with Jaeger stopped the two Jaeger-backed admin sections show the BFF's "temporarily unavailable"
+box while the rest of the page still works (and the BFF breaker needs its cool-down after Jaeger returns); a 429 on the
+ticket endpoint during repeated reconnects led to the 15 s minimum wait. Not covered: Safari (Secure cookies on http),
+a Playwright suite in CI, Split Bill (no backend yet).
+

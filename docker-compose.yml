@@ -320,12 +320,8 @@ services:
     environment:
       PORT: 3000
       HOSTNAME: 0.0.0.0
-      LEDGER_SERVICE_URL: http://ledger-service:3001
-      PAYMENTS_SERVICE_URL: http://payments-service:3002
     depends_on:
-      ledger-service:
-        condition: service_healthy
-      payments-service:
+      bff:
         condition: service_healthy
     ports:
       - '127.0.0.1:3000:3000'

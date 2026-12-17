@@ -1021,3 +1021,103 @@ stored; nothing else was altered or weakened.
 
 **Numbers.** Payments: unit 251 (+7), integration 79 (+2). Ledger: unit 217
 (+7), integration 175 (+1).
+
+## Notifications service: consumers, feed, WebSocket (step 7a)
+
+Spec §4.1/§4.2: `notifications-service` is subscribed to domain events, keeps
+the user's activity feed and pushes real-time updates over WebSocket. It owns
+its database (`notifications-db`) and never reads another service's data.
+
+**Flow.**
+`payments.events.v1` and `ledger.events.v1` (outbox -> Kafka) -> consumer ->
+Postgres (feed) -> Redis pub/sub -> WebSocket `/ws`; the same feed over REST
+`GET /activity`.
+
+| Event | Stored in the feed | Pushed live |
+|---|---|---|
+| `TransferCreated` | owner: `transfer.created` | owner: `transfer.status` |
+| `TransferStatusChanged` | no | owner: `transfer.status` (saga progress) |
+| `TransferCompleted` | owner: `transfer.completed`, recipient: `transfer.received` (recipient's own currency) | owner: `transfer.status`, both: `activity` |
+| `TransferFailed` | owner: `transfer.failed` (machine reason only) | same |
+| `BalanceChanged` (ledger) | no | account owner: `balance.changed` (+ `streamVersion`) |
+
+**Exactly-once effect on an at-least-once broker.** Offsets are committed by
+hand after the database commit. In one transaction the event id is claimed
+(`INSERT … ON CONFLICT DO NOTHING` into `processed_events`) and the feed rows
+are written; a redelivered event finds its id and does nothing, also for
+parallel duplicates (the unique key serialises them). A crash before COMMIT
+leaves neither id nor rows, so the redelivery starts clean. Live-only events
+store nothing and need no dedupe row.
+
+**Failures.** Transient errors (database down, timeout) retry the *same*
+message with capped backoff + jitter and never skip it (the partition waits,
+so order is kept). Permanent errors (invalid JSON or payload, unsupported
+`schemaVersion` of a known type) are copied to `<topic>.dlq` with reason
+headers and then committed, so one poison message cannot block a partition; an
+unavailable DLQ is retried too. Unknown event types are acked (producers may
+add types). The event payload is validated as untrusted input (UUIDs,
+decimal strings, currency codes, enum states) before use.
+
+**Reconnect gets the real state.** Feed rows have a monotonic id used as a
+cursor. After (re)connecting the client sends `{type:"resume", afterId}` and
+receives the missed rows (`replay`, paged, `hasMore`); pushes arriving during
+the replay are held and de-duplicated by id. Balances are not duplicated here
+(they could drift from ledger): the client refetches them through the BFF and
+drops `balance.changed` older than the `streamVersion` it already applied.
+
+**Security.**
+- WebSocket: the access token (ES256, same verifier as REST) goes in the first
+  message, never in the URL; 5 s deadline; the socket is closed when the token
+  expires; Origin allow-list; strict protocol (an unknown field closes the
+  socket, so a user id cannot be smuggled in); 4 KiB text frames; message rate
+  limit; per-user and unauthenticated-socket caps; ping/pong; slow consumers
+  are dropped. The user id always comes from the token.
+- REST feed: JWT guard, no user parameter at all (IDOR by construction),
+  `type` whitelist, numeric cursors, page cap.
+- Logs: `Authorization`/cookies/`Idempotency-Key` redacted, no payloads.
+
+**Observability (ADR 0008).** `consume <topic>` span continues the producing
+request's trace from the message `traceparent`; `live.publish` is its child.
+Checked by hand on compose with a real transfer: one Jaeger trace contains
+payments `POST` and `saga.*` spans, ledger `POST` spans and both
+`consume payments.events.v1` / `consume ledger.events.v1` spans; Alice's socket
+received `transfer.status` CREATED…COMPLETED, `activity` created/completed and
+`balance.changed`; Bob's received `balance.changed` and `activity:
+transfer.received`; both feeds had the right rows. Metrics:
+`events_consumed_total{topic,type,outcome}`, `ws_connections`, `ws_push_total`.
+
+**Tests.** Unit 101 (envelope/payload validation, mapping table, retry/DLQ
+policy, trace parenting, WebSocket protocol and limits on a real socket, token
+verification incl. alg-confusion/forgery, controller validation, env). Integration
+19 against real Kafka + Postgres + Redis: stored rows, owner + recipient rows,
+same event delivered 9 times -> one effect, live-only events store nothing, poison
+messages -> DLQ while the partition keeps flowing, unknown types ignored, a
+transient DB failure retried without loss, no reprocessing after restart, REST
+ownership/filter/paging/validation, push across two instances through Redis, no
+push to other users, resume replays exactly the missed rows, foreign-user resume
+refused, retention. The retention test caught a real bug: TypeORM returns
+`[rows, count]` for `DELETE … RETURNING`, so the batch loop never ended (fixed).
+
+**Known limits / not done.**
+- The browser connects with the access token; the single-use ticket from the BFF
+  (ADR 0002) comes with the BFF. The token check lives in one method.
+- No throttle on `GET /activity` (planned at the BFF, which fronts it). Pending
+  (not yet authenticated) sockets are capped globally and per IP
+  (`WS_MAX_PENDING_SOCKETS`, `WS_MAX_PENDING_PER_IP`).
+- Deploy order: consumers must be upgraded before a producer bumps an event
+  `schemaVersion`; an unknown version goes to the DLQ (no replay tool yet).
+- Hardening from review: after shutdown no later offset is committed over an
+  aborted message; an unexpected consumer error rebuilds the consumer instead of
+  stalling silently; `occurredAt` outside 2000-2100 and Postgres data exceptions
+  (`22xxx`, `23514`) are permanent (DLQ, `db_rejected`) so they cannot retry
+  forever; amounts accept up to 24 integer digits.
+- A duplicate event is not re-pushed; a Redis outage loses cross-instance pushes
+  until clients resume. Split-bill overdue reminders (a new event type) are step 7.
+- Swagger is not set up in any service yet.
+
+**Dependencies.** `ws` (WebSocket), `@confluentinc/kafka-javascript`, `ioredis`,
+plus the same observability set as the other services. Test-only OTel packages
+as in 6h.
+
+**Numbers.** Notifications: unit 101, integration 19 (from 0). Other services
+unchanged (payments unit 251 / int 79, ledger unit 217 / int 175).

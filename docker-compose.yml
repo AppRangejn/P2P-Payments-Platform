@@ -245,7 +245,21 @@ services:
   notifications-service:
     build: ./apps/notifications-service
     env_file: ./apps/notifications-service/.env.example
+    environment:
+      # Secret from the root .env (never from the app's .env.example).
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-dev-redis-password}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+    # Public keys only (volume subpath, read-only): it verifies user tokens.
+    volumes:
+      - type: volume
+        source: auth-keys
+        target: /run/keys/public
+        read_only: true
+        volume:
+          subpath: public
     depends_on:
+      auth-keys-init:
+        condition: service_completed_successfully
       notifications-db:
         condition: service_healthy
       redis:

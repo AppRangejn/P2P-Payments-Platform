@@ -19,4 +19,6 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 USER node
 EXPOSE 3003
-CMD ["node", "dist/main"]
+# Migrations first (advisory-locked, safe with several replicas), then the app.
+# `exec` keeps node as PID 1 so it receives SIGTERM.
+CMD ["sh", "-c", "node dist/database/migrate.js && exec node dist/main"]

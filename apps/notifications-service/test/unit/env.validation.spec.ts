@@ -1,0 +1,70 @@
+import 'reflect-metadata';
+import { validateEnv } from '../../src/config/env.validation';
+
+const base = {
+  DATABASE_HOST: 'db',
+  DATABASE_USER: 'u',
+  DATABASE_PASSWORD: 'p',
+  DATABASE_NAME: 'n',
+  JWT_ACCESS_PUBLIC_KEY_FILES: '/run/keys/public/access.pub',
+  KAFKA_BROKERS: 'kafka:9092',
+};
+
+describe('validateEnv', () => {
+  it('accepts a minimal valid environment with safe defaults', () => {
+    const env = validateEnv(base);
+    expect(env).toMatchObject({
+      PORT: 3003,
+      CONSUMER_ENABLED: 'true',
+      WS_ALLOWED_ORIGINS: '',
+      WS_MAX_CONNECTIONS_PER_USER: 5,
+    });
+  });
+
+  it('requires brokers only while the consumer is enabled', () => {
+    expect(() => validateEnv({ ...base, KAFKA_BROKERS: '' })).toThrow(
+      /KAFKA_BROKERS/,
+    );
+    expect(() =>
+      validateEnv({ ...base, KAFKA_BROKERS: '', CONSUMER_ENABLED: 'false' }),
+    ).not.toThrow();
+  });
+
+  it('treats the text "false" as false, not as a truthy string', () => {
+    const env = validateEnv({ ...base, CONSUMER_ENABLED: 'false' });
+    expect(env.CONSUMER_ENABLED).toBe('false');
+  });
+
+  it('requires the public key and database settings (no code fallbacks)', () => {
+    const without = (key: keyof typeof base) => {
+      const copy: Record<string, string> = { ...base };
+      delete copy[key];
+      return copy;
+    };
+    expect(() => validateEnv(without('JWT_ACCESS_PUBLIC_KEY_FILES'))).toThrow(
+      /JWT_ACCESS_PUBLIC_KEY_FILES/,
+    );
+    expect(() => validateEnv(without('DATABASE_PASSWORD'))).toThrow(
+      /DATABASE_PASSWORD/,
+    );
+  });
+
+  it('requires Redis in production (cross-instance fan-out)', () => {
+    expect(() => validateEnv({ ...base, NODE_ENV: 'production' })).toThrow(
+      /REDIS_HOST/,
+    );
+    expect(() =>
+      validateEnv({ ...base, NODE_ENV: 'production', REDIS_HOST: 'redis' }),
+    ).not.toThrow();
+  });
+
+  it('does not echo values in the error message (secrets)', () => {
+    try {
+      validateEnv({ ...base, DATABASE_PORT: 'secret-value' });
+      throw new Error('should have thrown');
+    } catch (e) {
+      expect((e as Error).message).toMatch(/DATABASE_PORT/);
+      expect((e as Error).message).not.toContain('secret-value');
+    }
+  });
+});

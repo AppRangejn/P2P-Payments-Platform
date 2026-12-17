@@ -4,6 +4,7 @@ import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
+import { MaxBytes } from './max-bytes';
 
 export class LoginDto {
   @ApiProperty({ example: 'alice@example.com' })
@@ -35,5 +36,6 @@ export class RegisterDto {
   @IsString()
   @MinLength(8)
   @MaxLength(72)
+  @MaxBytes(72)
   password!: string;
 }

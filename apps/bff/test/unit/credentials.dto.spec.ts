@@ -21,4 +21,9 @@ describe('credential DTOs', () => {
     expect(await errorsFor(LoginDto, { email: 'a@b.co', password: 'x'.repeat(100) })).toEqual([]);
     expect(await errorsFor(LoginDto, { email: 'a@b.co', password: 'x'.repeat(129) })).toContain('password');
   });
+
+  it('register counts bytes, not characters: 40 Cyrillic letters are 80 bytes and would be truncated', async () => {
+    expect(await errorsFor(RegisterDto, { email: 'a@b.co', password: 'ж'.repeat(40) })).toContain('password');
+    expect(await errorsFor(RegisterDto, { email: 'a@b.co', password: 'ж'.repeat(36) })).toEqual([]); // 72 bytes
+  });
 });

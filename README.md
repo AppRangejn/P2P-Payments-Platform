@@ -205,10 +205,10 @@ cd apps/<service> && npm run test:int  # integration tests against real Postgres
 
 | App | Unit | Integration |
 |---|---|---|
-| ledger-service | 223 | 186 |
+| ledger-service | 226 | 186 |
 | payments-service | 274 | 106 (includes e2e against the real ledger) |
 | notifications-service | 141 | 26 |
-| bff | 107 | 94 |
+| bff | 108 | 94 |
 | frontend (vitest) | 77 | — |
 
 (Counts after the cloud-review fixes below; the integration numbers were run against compose Postgres, Redis and
@@ -423,8 +423,10 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
   and amount 1..3000. **Behaviour change:** credits are never rounded up; amounts that floor to 0 are refused as before.
   Changed existing tests: both `money.spec.ts` (`1n USD->UAH at 0.5` now 0, the 1e23 boundary vector is `1e23 - 1`).
   (2) Parallel `POST /auth/register` of one email gave 500/502 (the loser hit the UNIQUE index); now 409
-  (`auth.service.spec.ts`). (3) Registration password max is 72 (bcrypt truncates after 72 bytes) in ledger and BFF;
-  login keeps 128. **Breaking API change:** register rejects passwords of 73-128 characters. (4) Frontend: live
+  (`auth.service.spec.ts`). (3) Registration password max is 72 **bytes** (bcrypt truncates after 72 bytes; `MaxBytes` counts UTF-8, so 40
+  Cyrillic letters are refused) in ledger and BFF; login keeps 128 characters. **Breaking API change:** register rejects
+  passwords over 72 bytes. Deploy note for (1): a cross-currency transfer quoted before the rounding change and still
+  in flight fails with `fx_mismatch` (terminal, hold released by compensation, nothing is debited without a credit). (4) Frontend: live
   activity capped at 200 and transfer statuses at 50 per tab (`messages-stores.spec.ts`). (5) Timestamps
   hydration-safe (`LocalTime`, `local-time.spec.tsx`).
   Left as is, on purpose: login limit is keyed by email (10/min), so someone who knows an email can make that account

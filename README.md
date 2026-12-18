@@ -903,7 +903,9 @@ growing forever. The spec sets no retention period, so these are our choices:
   client or saga retry horizon; the payments saga must keep its whole retry budget
   (timeouts + backoff, ADR 0004) well under 24 h, a constraint to keep when it
   is built; 7 days is then generous. A request that races with the purge of its
-  own (expired) key gets **409** and can be retried, never a 500.
+  own (expired) key gets **409** and can be retried, never a 500. The floor must also exceed the time after which
+  a saga counts as stuck: a stuck saga whose keys were purged would see `HOLD_ALREADY_EXISTS` on a repeated
+  place-hold (it then compensates; capture and release stay safe because the hold status decides the outcome).
 - **Outbox** rows are deleted only when `published_at` is set and older than
   `OUTBOX_RETENTION_HOURS` (default 168). Unpublished rows are never deleted,
   however old, so a long Kafka outage loses nothing (the backlog is the thing
@@ -1710,14 +1712,30 @@ test: each item is either untested or deliberately accepted.
   `saga_stuck` is logged, but the transfer is neither failed nor completed (guessing could lose or duplicate money).
   This is the one exception to "a saga never stays non-terminal"; an operator alert and a manual-resolution path
   are missing.
-- If a hold request is still running in ledger when compensation asks to release it, the saga ends `FAILED`
-  and the hold stays until ledger's expiry job releases it (default 15 minutes). Funds are locked, not lost.
+- If a hold request is still running in ledger when compensation asks to release it, release answers
+  `HOLD_NOT_FOUND`. After a deadline give-up the saga now keeps asking (not counted as an attempt) until
+  `deadline + WORKER_LEASE_SECONDS` has passed, so a slow place-hold that commits late is still released. Past
+  that window a still-later commit would stay locked until ledger's expiry job (default 15 minutes): locked, not lost.
+- The FX arbitrage check (`assertNoArbitrage`) now covers cycles of any length (exact bigint rationals); only
+  USD/EUR/UAH are supported today, so longer cycles cannot occur until more currencies are added.
 - The daily transfer limit is not implemented; the single-transfer cap defaults to off (`RISK_MAX_TRANSFER_MINOR=0`)
   and must be set in production. FX is a static rate table, not a rate service (the optional fx-service is not built).
 - Ledger connects to Postgres as the database owner (a superuser in compose), which could disable the
   append-only triggers. A least-privilege role without `UPDATE`/`DELETE` on `events`/`postings` is planned, not done.
 - Reconciliation runs on demand (`GET /admin/v1/reconciliation`); there is no schedule and no alert.
 - Deposit and withdraw are self-service mock bank rails by design (spec §9).
+
+**Security hardening (accepted, from the final review)**
+- Compose ships dev passwords as defaults (`ledger`, `payments`, `dev-redis-password`); they are bound to
+  127.0.0.1 only. Any real deployment must override them. Swagger is on only with `SWAGGER_ENABLED=true`: keep it
+  off outside dev.
+- Ledger's throttler fails open when Redis is down (`failOpenCount` counts it): login brute force is then bounded
+  only by bcrypt cost. Alert on that counter.
+- The per-email login limit (10 per 15 min, ADR 0006) lets an attacker lock a victim out for 15 minutes; the BFF
+  per-IP limit makes it slow.
+- A demoted admin keeps access until the access token expires (15 min); there is no access-token revocation list.
+- If ledger is unreachable on logout, cookies are cleared but the refresh token stays valid until expiry
+  (logged, metric `bff_session_revocations_total`).
 
 **Split Bill**
 - Same-currency shares only; no cancel or expiry of a bill; no e-mail delivery of reminders (feed and WebSocket only).

@@ -234,6 +234,29 @@ describe('decideRelease (compensation)', () => {
     ).toMatchObject({ to: 'FAILED', reason: 'recipient_unavailable' });
   });
 
+  it('deadline_exceeded + HOLD_NOT_FOUND waits for a slow place-hold to settle', () => {
+    const base = {
+      ...compensating,
+      compensationReason: 'deadline_exceeded' as const,
+      holdSettleMs: 30_000,
+    };
+    const within = {
+      ...base,
+      now: new Date(base.deadlineAt.getTime() + 1_000),
+    };
+    expect(decideRelease(rejected('HOLD_NOT_FOUND', 404), within)).toEqual({
+      kind: 'retry',
+      countAttempt: false,
+    });
+    const after = {
+      ...base,
+      now: new Date(base.deadlineAt.getTime() + 30_000),
+    };
+    expect(decideRelease(rejected('HOLD_NOT_FOUND', 404), after)).toMatchObject(
+      { to: 'FAILED', reason: 'deadline_exceeded' },
+    );
+  });
+
   it('keeps retrying; transient failures never abandon the hold', () => {
     const late = ctx({ deadlineAt: earlier, attempts: 99 });
     expect(decideRelease(networkFailure, late).kind).toBe('retry');

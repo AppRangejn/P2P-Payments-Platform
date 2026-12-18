@@ -578,11 +578,28 @@ describe('SagaExecutor: COMPENSATING', () => {
   it('hold never existed (HOLD_NOT_FOUND) → FAILED, nothing to undo', async () => {
     const { executor, applied, script } = setup();
     script.release = rejected('HOLD_NOT_FOUND');
-    await executor.runStep(comp({ failure_reason: 'deadline_exceeded' }));
+    await executor.runStep(
+      comp({
+        failure_reason: 'deadline_exceeded',
+        deadline_at: new Date(Date.now() - 3_600_000),
+      }),
+    );
     expect(applied[0].transition).toMatchObject({
       to: 'FAILED',
       reason: 'deadline_exceeded',
     });
+  });
+
+  it('HOLD_NOT_FOUND right after a deadline give-up keeps COMPENSATING (slow place-hold may still commit)', async () => {
+    const { executor, applied, script } = setup();
+    script.release = rejected('HOLD_NOT_FOUND');
+    await executor.runStep(
+      comp({
+        failure_reason: 'deadline_exceeded',
+        deadline_at: new Date(Date.now() - 1),
+      }),
+    );
+    expect(applied[0].transition).toMatchObject({ to: 'COMPENSATING' });
   });
 
   it('transient release failure is retried (idempotent), never abandoned', async () => {

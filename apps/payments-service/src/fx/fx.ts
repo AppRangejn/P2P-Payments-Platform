@@ -72,40 +72,53 @@ function toFraction(rate: string): [bigint, bigint] {
 }
 
 /**
- * Refuses a rate table where converting through a cycle (A->B->A or
- * A->B->C->A) returns more than it started with. Without a spread such a cycle
- * lets a user loop their own wallets and drain the system FX accounts.
- * Exact rational arithmetic; product of rates must be <= 1.
+ * Refuses a rate table that contains ANY cycle (A->B->A, A->B->C->A, ... of
+ * any length) whose rate product exceeds 1: such a cycle lets a user loop
+ * their own wallets and drain the system FX accounts, and floor rounding does
+ * not stop it. Exact rational arithmetic (bigint), no floats. Every
+ * profitable closed walk contains a profitable simple cycle, so a DFS over
+ * simple cycles is complete; the currency set is tiny, so it is cheap.
  */
 export function assertNoArbitrage(
   rates: Readonly<Record<string, string>>,
 ): void {
-  const edges = new Map<string, [bigint, bigint]>();
-  const nodes = new Set<string>();
+  const out = new Map<string, Array<[string, bigint, bigint]>>();
   for (const [pair, rate] of Object.entries(rates)) {
-    edges.set(pair, toFraction(rate));
     const [a, b] = pair.split('/');
-    nodes.add(a);
-    nodes.add(b);
+    const [num, den] = toFraction(rate);
+    const list = out.get(a) ?? [];
+    list.push([b, num, den]);
+    out.set(a, list);
   }
-  const rate = (a: string, b: string) => edges.get(`${a}/${b}`);
-  for (const a of nodes) {
-    for (const b of nodes) {
-      if (a === b) continue;
-      const ab = rate(a, b);
-      if (!ab) continue;
-      const ba = rate(b, a);
-      if (ba && ab[0] * ba[0] > ab[1] * ba[1]) {
-        throw new Error(`FX arbitrage cycle ${a}->${b}->${a}`);
-      }
-      for (const c of nodes) {
-        if (c === a || c === b) continue;
-        const bc = rate(b, c);
-        const ca = rate(c, a);
-        if (bc && ca && ab[0] * bc[0] * ca[0] > ab[1] * bc[1] * ca[1]) {
-          throw new Error(`FX arbitrage cycle ${a}->${b}->${c}->${a}`);
+  const order = [...out.keys()].sort();
+  const rank = new Map(order.map((n, i) => [n, i]));
+
+  // Cycles are enumerated from their lowest-ranked node only (each once).
+  for (const start of order) {
+    const startRank = rank.get(start) as number;
+    const walk = (
+      node: string,
+      num: bigint,
+      den: bigint,
+      path: string[],
+    ): void => {
+      for (const [next, n, d] of out.get(node) ?? []) {
+        const nextRank = rank.get(next);
+        if (next === start) {
+          if (num * n > den * d) {
+            throw new Error(
+              `FX arbitrage cycle ${[...path, start].join('->')}`,
+            );
+          }
+        } else if (
+          nextRank !== undefined &&
+          nextRank > startRank &&
+          !path.includes(next)
+        ) {
+          walk(next, num * n, den * d, [...path, next]);
         }
       }
-    }
+    };
+    walk(start, 1n, 1n, [start]);
   }
 }

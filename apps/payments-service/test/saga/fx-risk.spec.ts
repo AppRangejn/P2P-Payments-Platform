@@ -1,4 +1,4 @@
-import { StaticRateProvider } from '../../src/fx/fx';
+import { StaticRateProvider, assertNoArbitrage } from '../../src/fx/fx';
 import { assessRisk } from '../../src/risk/risk';
 import { parseFxRates } from '../../src/saga/saga-executor';
 
@@ -59,6 +59,19 @@ describe('StaticRateProvider', () => {
     expect(
       () =>
         new StaticRateProvider({ 'USD/EUR': '0.92', 'EUR/USD': '1.086' }, 60),
+    ).not.toThrow();
+  });
+
+  it('rejects a profitable cycle of any length (4 currencies)', () => {
+    const cycle = {
+      'AAA/BBB': '2',
+      'BBB/CCC': '2',
+      'CCC/DDD': '2',
+      'DDD/AAA': '0.13',
+    };
+    expect(() => assertNoArbitrage(cycle)).toThrow(/arbitrage/);
+    expect(() =>
+      assertNoArbitrage({ ...cycle, 'DDD/AAA': '0.125' }),
     ).not.toThrow();
   });
 

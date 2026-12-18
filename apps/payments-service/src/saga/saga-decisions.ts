@@ -31,6 +31,12 @@ export interface StepContext {
   maxAttempts: number;
   /** Reason recorded when compensation began; used when it ends. */
   compensationReason?: FailureReason;
+  /**
+   * How long after the deadline a timed-out place-hold may still commit in
+   * ledger (slow server-side request). Release answers HOLD_NOT_FOUND are not
+   * conclusive until then.
+   */
+  holdSettleMs?: number;
 }
 
 const retry = (outcome: LedgerOutcome): Decision => ({
@@ -162,8 +168,16 @@ export function decideRelease(
     if (outcome.code === 'HOLD_ALREADY_CAPTURED') {
       return { kind: 'advance', to: 'COMPLETED' };
     }
-    // The hold never existed (the placement did not commit): done.
+    // The hold never existed (the placement did not commit): done. But when
+    // we compensate because the place-hold answer was never seen, a slow
+    // request may still commit AFTER this release and strand the funds in an
+    // ownerless hold until it expires. Keep asking (not counted as an
+    // attempt) until that window has passed.
     if (outcome.code === 'HOLD_NOT_FOUND') {
+      const settleUntil = ctx.deadlineAt.getTime() + (ctx.holdSettleMs ?? 0);
+      if (reason === 'deadline_exceeded' && ctx.now.getTime() < settleUntil) {
+        return { kind: 'retry', countAttempt: false };
+      }
       return { kind: 'advance', to: 'FAILED', reason };
     }
     // Anything else is unexpected; keep trying instead of guessing. Counted

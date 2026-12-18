@@ -357,6 +357,7 @@ export class SagaExecutor {
       decideRelease(outcome, {
         ...this.stepContext(t, started),
         compensationReason: reason,
+        holdSettleMs: this.settings.leaseSeconds * 1000,
       }),
     );
   }

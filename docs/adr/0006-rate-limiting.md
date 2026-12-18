@@ -5,7 +5,7 @@
 
 ## Context
 The spec asks for limits on login and on transfer creation. Transfers are
-created in payments (not built yet); ledger owns login, register, refresh and the
+created in payments (see the amendment below); ledger owns login, register, refresh and the
 self-service deposit/withdraw rail. Several ledger instances can run, so counters
 must be shared. Design constraints: limit every auth endpoint including
 refresh, close the `X-Forwarded-For` bypass, never let unauthenticated junk
@@ -55,8 +55,8 @@ spend a user's budget, give internal calls no shared limit.
   limit and, later, counting only failed attempts can narrow this.
 - During a Redis outage brute-force protection is off (alert on `failOpenCount` once
   metrics exist).
-- Transfer creation limits belong to the payments step and should reuse this
-  storage and policy shape.
+- Transfer creation limits live in payments-service and reuse this storage and
+  policy shape (see the amendment below).
 
 ## Amendment 2026-12-16: payments-service
 - `POST /transfers` is limited to **20 per minute per user**, same storage design

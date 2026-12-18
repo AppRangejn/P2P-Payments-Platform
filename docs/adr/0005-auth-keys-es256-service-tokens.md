@@ -1,5 +1,5 @@
 # 0005. Auth keys: ES256 access tokens, per-service signing keys
-- Status: accepted (user approved ES256 + init-container keys, 2026-12-16)
+- Status: accepted
 - Date: 2026-12-16
 - Spec: §4.2 Auth, §4.3 (IDOR, validation), §5; ADR 0002, ADR 0004
 
@@ -49,8 +49,9 @@ authority on wallet ownership (ADR 0004).
   - Ledger mounts the subpaths `ledger/` and `public/`. Payments mounts
     `payments/` and `public/`. Both are read-only.
   - Private keys are 0400 and owned by the app's uid.
-- Amended after the step-4 security review: the refresh secret is a generated
-  file too (an example value in `.env.example` is what compose runs with);
+- Amended after the security review: the refresh secret is a generated file
+  too (no secret value lives in `.env.example`, because compose runs with that
+  file and a published example secret would let anyone sign refresh tokens);
   access and service key sets must not overlap (checked at startup).
 - Keys are validated at startup: the curve is P-256 and the private/public
   pair matches. Startup fails fast and never logs key material.

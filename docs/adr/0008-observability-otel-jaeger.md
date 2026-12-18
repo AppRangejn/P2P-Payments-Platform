@@ -6,7 +6,7 @@
 ## Context
 A transfer crosses payments (HTTP, background saga), ledger (HTTP) and Kafka
 (outbox -> consumers). The spec wants one trace id along that whole chain,
-JSON logs carrying it, Prometheus metrics, and later an admin dashboard with
+JSON logs carrying it, Prometheus metrics, and an admin dashboard with
 recent traces and per-step saga timings. The saga runs in a worker with no
 request, so the trace context must be persisted, not just propagated in memory.
 
@@ -25,7 +25,7 @@ request, so the trace context must be persisted, not just propagated in memory.
   import of `main.ts`), `trace-context.ts`, `logging.ts`, `metrics.ts`.
 - Tracing is opt-in: only with `OTEL_EXPORTER_OTLP_ENDPOINT` set and
   `OTEL_SDK_DISABLED != true`; otherwise every API call is a no-op, so tests
-  and local runs need no collector. Compose points both services at Jaeger.
+  and local runs need no collector. Compose points every service at Jaeger.
 - Payments stores the creating request's `traceparent` in `transfers.traceparent`
   (migration). Each saga step runs in a span `saga.<STATE>` parented on it; the
   ledger HTTP call injects `traceparent`, so ledger spans join the same trace.
@@ -47,9 +47,8 @@ request, so the trace context must be persisted, not just propagated in memory.
   binds to 127.0.0.1 (production must not route it through the ingress).
 - Transfers created before the migration, or untraced, start a fresh trace per step.
 - Spans are not sampled (100%); fine at this scale, needs a sampler/collector later.
-- Deviation from the plan: notifications-service is not instrumented yet; it is
-  an empty stub and gets logger, `/metrics` and trace extraction together with
-  its consumers.
+- notifications-service continues the trace from the message `traceparent` in
+  its consumers (ADR 0009).
 - With more time: OTel Collector with tail sampling, Grafana dashboards and
   alerts on breaker state / outbox lag, exemplars linking metrics to traces,
   persistent trace storage, `/metrics` on a separate internal port.

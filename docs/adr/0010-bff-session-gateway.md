@@ -36,8 +36,11 @@ returns tokens in a body. The verified token is forwarded unchanged: services au
 - Swagger at `/docs` (off by default in production).
 
 ## Consequences
-- Logout is client-side (ledger has no revoke endpoint, so a copied refresh token lives until rotation/expiry): tokens are stateless, the refresh cookie is cleared and the access token
-  expires (≤ its TTL). Real revocation would need a deny-list or session store.
+- Logout clears both cookies and revokes the refresh token in ledger (`POST /auth/logout`,
+  best effort: if ledger is down or rate-limits the call, the cookies are still cleared, the
+  failure is logged and counted in `bff_session_revocations_total`, and the refresh token lives
+  until expiry). Access tokens are stateless and expire within their TTL; immediate access
+  revocation would need a deny-list or session store.
 - The refresh token is replaceable only by ledger's rotation; a failed refresh (400/401/403) clears the session.
 - The per-account login limit counts successful logins too: an attacker can throttle one account's logins
   (accepted against password guessing; counting only failures or keying on email+IP is the follow-up).
@@ -45,4 +48,4 @@ returns tokens in a body. The verified token is forwarded unchanged: services au
   fixed window (burst up to 2x at a window edge).
 - `Secure` cookies on `http://localhost` work in Chrome/Firefox, not Safari.
 - With more time: session store with revocation, per-route response caching of non-money data,
-  typed client from the OpenAPI document, WS ticket + admin proxy (ADR 0011).
+  a typed client generated from the OpenAPI document.

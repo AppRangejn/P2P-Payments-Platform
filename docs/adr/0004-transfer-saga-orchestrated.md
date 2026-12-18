@@ -62,7 +62,7 @@ Key rules:
   (the expiry job won the account lock, or it was released). The money never
   left the sender, there is nothing to compensate, and the saga goes to
   `Failed` (reason `hold_expired`). ~~Capture after `expiresAt` is allowed as
-  long as the hold is still open.~~ **Amended 2026-12-16 (step-4 money
+  long as the hold is still open.~~ **Amended 2026-12-16 (money
   review):** capture after `expiresAt` is refused with `HOLD_EXPIRED` (also
   terminal, the saga releases the hold), even before the expiry job closed
   it. Otherwise a late retry of an abandoned saga could move money after the
@@ -116,6 +116,14 @@ Key rules:
   `source_wallet_unavailable`. The POST itself still answers 202: the
   ownership check is a saga outcome, not a synchronous validation. Proven
   against the real ledger (ADR 0007).
+- **Amended 2026-12-18: late place-hold.** When the saga gives up on a
+  `place_hold` whose answer it never saw (`deadline_exceeded`), the request may
+  still commit in ledger after the compensating release already answered
+  `HOLD_NOT_FOUND`, leaving a hold with no owning saga until the expiry job
+  closes it. Release therefore keeps asking (not counted as an attempt) until
+  `WORKER_LEASE_SECONDS` have passed since the last place-hold attempt finished,
+  anchored on its `transfer_steps` audit row so retries cannot move it. The cost
+  is a delayed `FAILED` for a hold that never existed.
 - Circuit breaker on the ledger client. When it is open the step is not
   attempted: the saga moves to `RETRY_PENDING` with a `next_attempt_at`, so the
   request is neither lost nor blocking.
@@ -130,12 +138,12 @@ Key rules:
   - The response is `202` with the transfer and a `Location` header.
 - `GET /transfers/:id` (owner only) returns the state and the steps. Realtime
   updates come through notifications-service (WS), fed by `payments.events.v1`.
-- Rate limit on transfer creation (Redis), per ADR 0002.
+- Rate limit on transfer creation (Redis), per ADR 0006.
 
 ### Trust between services
 
 - Ledger stays the authority on ownership: every hold or capture carries the
-  acting user (signed service token with `aud=ledger` and the user claim), and
+  acting user (signed service token with `aud=ledger-internal` and the user in `act.sub`), and
   ledger verifies that this user owns the source account.
 - Recipient lookup (email to account in the transfer currency, created on first
   need) goes through a ledger endpoint, because users live in ledger's auth
@@ -169,3 +177,19 @@ A split bill is an aggregate in payments, with shares per participant.
   choreography.
 - − Exactly-once is not assumed anywhere. Correctness rests on idempotency keys
   for every ledger command and on deduplicating consumers.
+
+## Implementation notes (2026-12-18)
+
+The built state machine differs in names, not in intent, from the sketch above:
+
+| Sketch | Built (`transfer-state.ts`) |
+|---|---|
+| `CREATED → RISK_CHECKED` | same |
+| `[QUOTED]` | `RESOLVED` (recipient account resolved and the FX quote priced in one step) |
+| `FUNDS_HELD` | `HOLDING` (hold requested) → `HELD` (hold confirmed) |
+| `CONFIRMED → COMPLETED` | `CAPTURING → COMPLETED` (the confirm check runs between `HELD` and `CAPTURING`) |
+| `COMPENSATING`, `FAILED` | same |
+| `RETRY_PENDING` | not a stored state: a derived public status (`retry_pending`) shown whenever the next attempt is in the future |
+
+The risk check implements the per-transfer cap and the blocklist; the daily limit
+is not implemented (see README "Limitations").

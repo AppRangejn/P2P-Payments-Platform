@@ -108,6 +108,17 @@ transfer id) with the same relay as ledger. Decisions:
   commit out of id order. `TransferCreated` is written by the one inserting
   transaction. Cross-transfer order is not promised.
 - **A Kafka outage never stalls the saga**: the saga only writes outbox rows.
-- **Open:** payments has no retention job for published outbox rows yet
-  (ledger has one, see the retention amendment above); the table grows until
-  one is added.
+- **Retention:** payments deletes published outbox rows with its own retention
+  job, like ledger (see README "Payments service: rate limit, retention, CI").
+
+## Implementation notes (2026-12-18)
+
+- **Consumer failures.** Transient errors retry the same message in place with
+  capped backoff and jitter (the partition waits, so order is kept); permanent
+  errors go straight to `<topic>.dlq`. Separate `<topic>.retry.<n>` topics are
+  not used.
+- **Security.** The compose broker uses a PLAINTEXT listener inside the private
+  network; SASL/SCRAM, ACLs and TLS are required before using another broker.
+- **Redis** carries rate-limit counters, WebSocket ticket replay markers and
+  WebSocket fan-out between notifications instances. FX rates are a static
+  table in payments, not a Redis cache.

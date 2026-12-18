@@ -231,8 +231,9 @@ transfers of 30 from 100 → exactly 3 succeed, a 300-operation random run follo
 first. Mutation checks (e.g. releasing after an unknown capture, a plain index instead of a partial unique one,
 dropping an `@ApiHeader`) turn the matching tests red.
 
-The browser flow (create a bill, pay a share, live status and feed, 17 checks in headless Chrome against the full
-compose stack) was run manually and is **not** part of CI.
+The browser flow (register, deposit, a push from outside without reload, transfer, feed, a bill created and a share
+paid, admin page, reconnect badge, 23 checks in headless Chrome against the full compose stack) and the chaos runs
+(ledger, payments-db and Kafka stopped and started) were run manually and are **not** part of CI.
 
 ## Found issues (starter code)
 
@@ -1527,6 +1528,12 @@ or a user action: the `RealtimeProvider` (the only WebSocket), the wallet balanc
 progress, the feed list with filters and "load more", the admin event-log form, login/register. They call the BFF
 from the browser with `credentials: 'include'` and the `X-Requested-With: bff` header. The transfer form is a
 Client Component and not a Server Action on purpose: the `Idempotency-Key` has to survive a failed attempt.
+**No Server Actions are used anywhere.** The assignment recommends them for non-realtime mutations; here every
+mutation (login, register, wallet, deposit, split bill create and pay) is a call from the browser to the BFF, for two
+reasons: the BFF owns the session cookies and the CSRF header (a Server Action would be an extra hop that has to
+forward both and the `Set-Cookie` of a refresh), and the money-related ones (deposit, split bill, share payment) need
+the same client-kept `Idempotency-Key` lifecycle as the transfer. Server Components are used for everything that is
+read first.
 
 **Session.** The browser never sees a token (`document.cookie` is empty, `localStorage` has no keys; checked in a
 real headless Chrome). Without the access cookie a request goes to `/session/refresh`, which renews the session
@@ -1660,7 +1667,7 @@ currency; progress comes from the shared `useTransferProgress` hook (WebSocket +
 refetched when the transfer ends and after a reconnect. The activity feed knows `split.requested|paid|settled|overdue`
 (items without a transfer id, with a link to the bill). No breaking API changes; existing tests only got `billId: null`
 in their activity fixtures. Not done: cancel/expire, cross-currency, e-mail delivery.
-Later exercised in headless Chrome against the compose stack (17 checks, manual, not in CI).
+Later exercised in headless Chrome against the compose stack (manual, not in CI; see "Tests").
 
 ## API docs (Swagger)
 

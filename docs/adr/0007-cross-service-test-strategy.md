@@ -19,7 +19,7 @@ cross-app imports, Docker builds break otherwise), so payments tests cannot
 
 ## Options considered
 
-- **Only a fake ledger (what 6d/6e used).** Fast and the only way to inject
+- **Only a fake ledger (the first approach used).** Fast and the only way to inject
   faults at exact moments (answer lost after commit). But it proves nothing
   about the real contract: the fake can drift from ledger.
 - **Import ledger's Nest module into payments tests.** Breaks package
@@ -35,7 +35,7 @@ Two layers, both kept:
 
 1. `saga.int-spec.ts`: payments on real Postgres + `FakeLedger`. Owns fault
    injection (lost answers, stalls, 5xx, breaker) and exact effect counting.
-2. `e2e-real-ledger.int-spec.ts` (6g): payments on real Postgres + the real
+2. `e2e-real-ledger.int-spec.ts`: payments on real Postgres + the real
    ledger-service started by `test/integration/real-ledger.ts`:
    - ledger is built on demand (`nest build` when `dist` is older than `src`),
      migrated, and started as `node dist/main.js` on a free port against its

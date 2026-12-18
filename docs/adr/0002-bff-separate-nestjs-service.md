@@ -49,7 +49,9 @@ Option 3: a separate NestJS BFF, the **only** backend entry point for the browse
   `traceparent` is propagated to all downstream calls.
 - Next.js keeps Server Components / Server Actions / route handlers, but they talk
   only to the BFF (server-side, internal URL).
-- REST + OpenAPI (Swagger) for the BFF, typed client generated for the frontend.
+- REST + OpenAPI (Swagger) for the BFF; the frontend uses a small hand-written
+  client (`lib/bff-client.ts`), generating types from the OpenAPI document is a
+  possible follow-up.
 
 ## Consequences
 
@@ -57,5 +59,5 @@ Option 3: a separate NestJS BFF, the **only** backend entry point for the browse
 - + Stateless, horizontally scalable; no GraphQL complexity-attack surface.
 - − One more service and hop (~1–3 ms inside the network); endpoints must evolve
   with the screens.
-- − Existing frontend route handlers (`/api/auth/*`) will be pointed at the BFF —
+- − Existing frontend route handlers (`/api/auth/*`) are replaced by calls to the BFF (ADR 0012) —
   a documented change to the starter's frontend wiring, not a rewrite of auth.

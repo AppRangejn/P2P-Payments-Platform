@@ -41,6 +41,6 @@ Option 2. Server Components fetch over `BFF_INTERNAL_URL` forwarding the request
 - Browser and Next server need the BFF to be reachable under two addresses (public/internal).
 - Cookie scoping by host only means any local app on another port of the same host receives the cookies; in
   production the frontend and BFF should sit under one registrable domain with `Secure` cookies.
-- Logout cannot revoke the refresh token (ledger has no endpoint); unchanged from ADR 0010.
+- Logout revokes the refresh token through the BFF and ledger's `POST /auth/logout`, best effort (ADR 0010).
 - With more time: Playwright suite in CI, generated API types from the BFF OpenAPI, a Retry-After-aware UI, removal
   of the legacy `{auth, token}` WebSocket login now that nothing uses it.

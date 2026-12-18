@@ -7,8 +7,9 @@
 Payments and ledger publish events through their outboxes (ADR 0001). The user
 must see transfer progress and balance changes live, have an activity feed they
 can filter, and after a lost WebSocket get the real state, not only the pushes
-they missed. Everything read from the broker is untrusted input. The BFF
-(ADR 0002) does not exist yet.
+they missed. Everything read from the broker is untrusted input. Browsers reach
+the service through the BFF (ADR 0002), which issues the WebSocket tickets
+(ADR 0011).
 
 ## Decision
 - **Consumer** (`@confluentinc/kafka-javascript`, group `notifications-service`),
@@ -23,15 +24,16 @@ they missed. Everything read from the broker is untrusted input. The BFF
   a partition. Unknown event type: acked and counted (forward compatible).
 - **Stored vs pushed.** Stored (feed, filterable): `transfer.created`,
   `transfer.completed`, `transfer.failed`, `transfer.received` (recipient, in their
-  own currency). Live-only: saga status and `BalanceChanged` (high volume; truth is
+  own currency) and the split-bill items `split.requested|paid|settled|overdue` (ADR 0013). Live-only: saga status and `BalanceChanged` (high volume; truth is
   in payments/ledger; no dedupe row needed, pushes are idempotent for clients via
   `streamVersion`/state). No balance read model here: it could drift from ledger;
   the client refetches balances through the BFF on reconnect.
 - **Reconnect.** Feed ids (bigserial) are cursors. `{type:'resume', afterId}`
   replays missed rows (paged, `hasMore`); live messages arriving meanwhile are held
   and de-duplicated by id. Same data over REST: `GET /activity?after=`.
-- **WebSocket auth.** Until the BFF issues single-use tickets (ADR 0002), the first
-  message `{type:'auth', token}` carries the ES256 access token (never in the URL).
+- **WebSocket auth.** The first message is `{type:'auth', ticket}` (single-use BFF
+  ticket, ADR 0011); a legacy `{type:'auth', token}` login with the ES256 access
+  token (never in the URL) exists behind `WS_TOKEN_AUTH_ENABLED`, off by default.
   Same verifier as REST (algorithm/iss/aud pinned, `kid` lookup, `exp` required),
   5 s auth deadline, socket closed when the token expires (client reconnects +
   resumes). Strict protocol (unknown fields = close), 4 KiB frames, text only,
@@ -57,6 +59,6 @@ they missed. Everything read from the broker is untrusted input. The BFF
 - Deploy order: upgrade consumers before producers bump `schemaVersion`
   (unsupported version -> DLQ). Poison data (bad `occurredAt`, Postgres data
   exceptions) is permanent -> DLQ, never an endless retry.
-- With more time: BFF tickets, DLQ replay tool, consumer-lag metric, per-instance
-  connection limit by IP, sender/recipient display names via the BFF, split-bill
-  overdue reminders (new consumer type), partitioned feed table.
+- With more time: DLQ replay tool, consumer-lag metric, per-instance
+  connection limit by IP, sender/recipient display names via the BFF,
+  partitioned feed table.

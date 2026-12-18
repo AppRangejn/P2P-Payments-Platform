@@ -5,7 +5,7 @@
 - Spec: §4.2 (group bills, idempotent forms, live updates), ADR 0012, 0013
 
 ## Context
-Split Bill is backend-only after the Split Bill backend (ADR 0013). The UI must create bills, show a bill, let a participant pay their share
+Before this ADR Split Bill existed only as a backend (ADR 0013). The UI must create bills, show a bill, let a participant pay their share
 and surface `split.*` feed events, without weakening idempotency (invariant 5) or the visibility rule of ADR 0013.
 
 ## Decision

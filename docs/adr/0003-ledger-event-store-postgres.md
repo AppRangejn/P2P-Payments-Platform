@@ -88,19 +88,21 @@ expires stale holds, so a crashed orchestrator cannot freeze money forever.
 `AccountOpened`, `AccountBlocked`, `AccountUnblocked`, `MoneyDeposited`,
 `MoneyWithdrawn`, `AccountDebited`, `AccountCredited` (transfer/FX legs),
 `HoldPlaced`, `HoldReleased`, `HoldExpired`, `HoldCaptured`.
-Internal events are not the integration contract. The outbox publishes
-integration events (`MoneyDeposited`, `HoldPlaced`, `HoldReleased`,
-`TransferSettled`, `BalanceChanged`) on `ledger.events.v1`.
+Internal events are not the integration contract. The outbox publishes one
+integration event, `BalanceChanged` (one per touched user account, system
+accounts stay internal), on `ledger.events.v1`; transfer-level events come from
+payments (`payments.events.v1`).
 
 ### Read side (CQRS)
 
 - The **decision state** (`account_balances`) is updated synchronously in the
   write transaction. "Can I spend this?" must be strongly consistent, and the
   row doubles as a snapshot, so streams are never replayed on the hot path.
-- **Query models** that may lag (account statement / history, admin event log
-  views, per-user activity) are built by an asynchronous projector reading
-  `events` by `global_position` with a checkpoint table, off the write path.
-- **Reconciliation** (admin endpoint + background job): replay `events` into
+- **Query models** that may lag (per-user activity) live in notifications-service,
+  fed by Kafka events. The admin event log reads the event store directly with
+  keyset paging. A separate asynchronous projector with a checkpoint table was
+  not needed and is not built.
+- **Reconciliation** (admin endpoint; a scheduled job is not built): replay `events` into
   temporary balances and compare them with `account_balances`; check
   `SUM(amount_minor) = 0` per currency over a period and per `entry_id`; check
   that every active hold matches `held_minor`. The job reports mismatches and
@@ -148,5 +150,14 @@ rule (floor to the target currency's minor unit), and the rate and
 - − The `events` table grows forever. Later: partition by `global_position`
   range and archive old partitions. Streams are never replayed on the hot path,
   so this doesn't affect latency.
-- Breaking changes for clients: none planned. New fields only, plus the `409`
-  response that already came with F1.
+- Breaking changes for clients are kept to the minimum and listed in the README
+  ("API changes (breaking)"): amounts are decimal strings in major units, wallet
+  responses gain `available` and `held`, and a busy wallet answers `409`.
+
+## Amendment 2026-12-16: sharded system accounts
+
+A single `external:<CUR>` or `fx:<CUR>` row would serialise every deposit,
+withdrawal and FX leg in the system on one lock. System accounts are therefore
+split into 8 shards per currency (`external:USD:0..7`, picked by a hash of the
+wallet id; `SYSTEM_SHARDS` in `system-accounts.ts`). Money still sums to zero per
+currency per entry; reconciliation sums over all shards.

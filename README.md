@@ -1726,7 +1726,8 @@ test: each item is either untested or deliberately accepted.
   append-only triggers. A least-privilege role without `UPDATE`/`DELETE` on `events`/`postings` is planned, not done.
 - Reconciliation runs on demand (`GET /admin/v1/reconciliation`); there is no schedule and no alert. It replays
   streams in pages (500 events per account and round trip, so the multi-million-event system shards cannot
-  exhaust memory) and one run at a time across instances (Postgres advisory lock, 409 otherwise). A stream
+  exhaust memory) and one run at a time across instances (Postgres advisory lock, 409 otherwise). The run holds one REPEATABLE READ snapshot for its whole
+  duration (the 300 s statement timeout is per statement), so keep it an admin or off-peak job. A stream
   without a projection row cannot exist (`events.stream_id` is a foreign key to `account_balances`).
 - The payments circuit breaker ignores results of requests sent before it last changed state (epoch), so a slow
   old request can neither close it without a probe nor extend the open period.

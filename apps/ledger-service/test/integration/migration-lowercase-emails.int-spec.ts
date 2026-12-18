@@ -4,8 +4,8 @@ import { normalizeEmail } from '../../src/auth/normalize-email';
 import { resetDatabase, testDataSource } from './helpers';
 
 /**
- * Lower-casing of stored emails (migration 1765929600003). Review findings
- * (ultrareview): case-only duplicates used to abort the migration, so ledger
+ * Lower-casing of stored emails (migration 1765929600003). Review findings:
+ * case-only duplicates used to abort the migration, so ledger
  * could not start; and SQL lower() disagrees with JS toLowerCase() outside
  * ASCII, which locked such users out. The migration must never block startup,
  * never merge or delete accounts, and must store exactly what the DTOs search.

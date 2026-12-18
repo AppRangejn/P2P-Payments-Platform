@@ -24,9 +24,9 @@ export class Wallet {
   @Column({ default: 'USD' })
   currency: string;
 
-  // NOTE (стартовий код): баланс зберігається як просте поле, яке
-  // оновлюється напряму. Це навмисне спрощення для старту проєкту —
-  // дивись ТЗ щодо event sourcing / CQRS.
+  // NOTE (starter code): the balance is stored as a plain field that is
+  // updated directly. This is a deliberate simplification of the starter
+  // project; the ledger's event-sourced projection (CQRS) supersedes it.
   @Column('numeric', { precision: 18, scale: 2, default: 0 })
   balance: string;
 }

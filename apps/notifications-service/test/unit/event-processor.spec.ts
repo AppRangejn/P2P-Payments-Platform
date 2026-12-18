@@ -22,7 +22,7 @@ function envelope(occurredAt: string): Buffer {
 }
 
 describe('metricType', () => {
-  // Review finding (ultrareview): Split events were all labelled "other".
+  // Review finding: Split events were all labelled "other".
   it.each([
     'TransferCreated',
     'BalanceChanged',

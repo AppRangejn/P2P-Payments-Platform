@@ -13,7 +13,7 @@ import {
 import { reconcile } from './reconcile';
 
 /**
- * Race / load test (spec §6, "Навантажувальний тест"): many concurrent
+ * Race / load test (spec §6, load test): many concurrent
  * commands against the same wallet whose total exceeds the balance only if
  * they all succeed. The saga's money-moving primitive is hold -> capture, so
  * that is what is raced here (transfer creation itself lives in payments).

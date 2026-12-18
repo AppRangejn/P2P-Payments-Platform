@@ -78,7 +78,7 @@ describe('rate-limit coverage', () => {
     expect([...declared].sort()).toEqual(['email', 'ip']);
   });
 
-  // Review finding (ultrareview): every BFF logout shares one socket address,
+  // Review finding: every BFF logout shares one socket address,
   // so a tight per-address limit silently stopped revocation under load.
   it('logout is limited per token; the address limit is only a high flood backstop', () => {
     const declared = Reflect.getMetadata(

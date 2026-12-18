@@ -253,7 +253,7 @@ export class SplitService {
             }
             throw new ConflictException('Share is already paid');
           }
-          // Lock order (ultrareview finding): the saga's COMPLETED transaction
+          // Lock order: the saga's COMPLETED transaction
           // takes transfer row -> bill row -> share row. We already hold the
           // share row, so we must never WAIT for a transfer row: INSERT ...
           // ON CONFLICT on a live transfer blocks while the saga has that row

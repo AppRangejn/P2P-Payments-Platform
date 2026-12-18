@@ -1,16 +1,16 @@
 # P2P Ledger — wallets, transfers and split bills
 
-Test assignment #6 (spec `ЗАВДАННЯ.md`), built on top of a provided starter repository. Multi-currency wallets
+Test assignment #6, built on top of a provided starter repository. Multi-currency wallets
 on an event-sourced ledger, P2P transfers as an orchestrated saga, group bills (Split Bill), a live activity feed,
 a BFF for the browser and a Next.js frontend. Money correctness comes first: every money operation is a balanced
 journal entry, balances are projections of an append-only event log, and every mutating endpoint is idempotent.
 
-This README is organised as: quick start, architecture, boundaries, starter code, consistency, saga and
-compensation, event versioning, indexes, tests, then the detailed per-step notes (Found issues first), and a
+This README is organised as: quick start, architecture, boundaries, technology choices, starter code, consistency,
+saga and compensation, event versioning, indexes, tests, then the detailed notes per topic (Found issues first), and a
 consolidated list of limitations at the end. Architecture decisions have ADRs in `docs/adr/` (0001–0014, all
 accepted); the reasoning is repeated here where the spec asks for it.
 
-## Quick start (Запуск)
+## Quick start
 
 ```bash
 docker compose up -d --build    # everything: 3 services + BFF + frontend, 3 Postgres, Kafka, Redis, Jaeger
@@ -39,7 +39,7 @@ The admin screen needs a user with the `admin` role. Chrome and Firefox accept `
 volumes deletes the databases and the generated keys.
 
 Swagger UI has no auth of its own: it is on in compose and off by default when `NODE_ENV=production`
-(`SWAGGER_ENABLED`, see "API docs (Swagger, step 11)").
+(`SWAGGER_ENABLED`, see "API docs (Swagger)").
 
 ## Architecture
 
@@ -112,6 +112,17 @@ Solid arrows are synchronous HTTP, dotted arrows are asynchronous (Kafka events,
 No service reads another service's database: each has its own connection settings and migrations. Shared
 contracts (event schemas, DTO shapes) are duplicated per service on purpose, so each service builds and deploys
 alone.
+
+## Technology choices and reasoning
+
+| Decision | Chosen | Alternatives considered | Why |
+|---|---|---|---|
+| Event store | **Own append-only Postgres table** in the ledger database (`events`, unique `(stream_id, stream_version)`) | EventStoreDB | Events, postings, balance projection, idempotency record and outbox row commit in **one local transaction**; with a separate event store each of them would need its own consistency mechanism. One system to run and back up; append-only is enforced by triggers and grants, not by convention. |
+| Event broker | **Kafka (KRaft)** with a transactional outbox | RabbitMQ, Redis Streams | Per-key ordering (all events of one wallet or transfer in order), replay for rebuilt read models (feed), durable replicated log, consumer groups for scale. RabbitMQ deletes messages on ack and loses ordering with competing consumers; Redis Streams are memory-bound. Commands stay HTTP (timeout, retry, circuit breaker); Kafka carries facts. |
+| Saga style | **Orchestrated** in payments-service | Choreography | See "Saga strategy and compensation". |
+| API layer for the frontend | **Separate NestJS BFF** (REST) | GraphQL gateway (Apollo Federation), Next.js route handlers as BFF | Service credentials, session cookies, CSRF, rate limits, retries and circuit breakers live in one small service, away from SSR scaling. A GraphQL gateway would need query-depth limits, per-field authorisation and awkward idempotency headers for money mutations. |
+| Tracing and logs | **OpenTelemetry** SDK in every service, Jaeger (OTLP), pino JSON logs with `trace_id`, Prometheus `/metrics` | Hand-rolled correlation ids only | One trace id runs HTTP call, outbox event, Kafka message and consumer; the admin dashboard reads traces from Jaeger. |
+| Tokens | **ES256** access tokens signed by ledger, verified with its public key; separate secret for refresh tokens; short-lived service tokens for payments to ledger | Shared HS256 secret | A leak of one verifier cannot mint tokens; one key or secret per purpose. |
 
 ## Starter code: what stayed and what changed
 
@@ -211,7 +222,7 @@ cd apps/<service> && npm run test:int  # integration tests against real Postgres
 | bff | 108 | 94 |
 | frontend (vitest) | 77 | — |
 
-(Counts after the cloud-review fixes below; the integration numbers were run against compose Postgres, Redis and
+(Counts after the review fixes below; the integration numbers were run against compose Postgres, Redis and
 Kafka.) What they prove, mapped to spec §6: projection from events, zero-sum per operation and
 compensation at every saga step (unit); transfer with FX, failure after hold with compensation, a lost capture
 answer, a ledger crash between hold and capture, 12–50 parallel requests with one `Idempotency-Key`, 10 concurrent
@@ -328,7 +339,7 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
     Rotation (refresh, new login) revokes nothing, and a stolen refresh token
     works until it expires (7 days).
   - Two parallel refreshes with one token both succeed.
-- How found: security review of the auth key change (step 4). Confirmed by
+- How found: security review of the auth key change. Confirmed by
   comparing two tokens of one user against one bcrypt hash.
 - Reproduced by: `test/integration/auth-refresh.int-spec.ts` (all three
   tests red before the fix, commit `fbb0de9`):
@@ -394,28 +405,28 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
     temp dir and passes their paths through env, as production does.
   - `test/support/` (shared test helpers) is excluded from unit test discovery.
   - `wallets-api` "correlation id" test: a non-UUID `X-Correlation-Id` used to
-    be a 400; it is now replaced by a generated UUID (reviewer rule, see API
+    be a 400; it is now replaced by a generated UUID (see API
     changes). The test asserts the new behaviour for several bad values.
 
-- Payments outbox relay (step 6e): `test/config/env.spec.ts` (`base` gained
+- Payments outbox relay: `test/config/env.spec.ts` (`base` gained
   `KAFKA_BROKERS`) and `test/saga/saga-executor.spec.ts` / the integration
   harness `test/integration/helpers.ts` (env gained
   `OUTBOX_RELAY_INTERVAL_MS=0`), because the relay is on by default and then
   requires `KAFKA_BROKERS`. No assertion changed.
-- Payments rate limit and retention (step 6f): `test/config/env.spec.ts`
+- Payments rate limit and retention: `test/config/env.spec.ts`
   (`base` gained `REDIS_HOST`; the "refuses to start without X" loop skips it,
   because Redis is only required while limits are on),
   `test/saga/saga-executor.spec.ts` (env gained `RATE_LIMIT_ENABLED=false`) and
   `test/integration/helpers.ts` (env gained `RATE_LIMIT_ENABLED`,
   `RETENTION_INTERVAL_MS=0`, Redis settings; new `rateLimit` / `redisPort`
   options). No assertion changed.
-- Payments e2e (step 6g): `test/integration/helpers.ts` gained an optional
+- Payments e2e: `test/integration/helpers.ts` gained an optional
   `keys` option (key material shared with a real ledger). Default behaviour
   and all assertions are unchanged.
 
 ### Noticed, not part of the planted issues (handled in later work)
 
-- **Final live audit (click-through + three reviewers).** Found and fixed, each with a red test first:
+- **Final live audit (click-through plus code review).** Found and fixed, each with a red test first:
   (1) **FX rounding minted money on a round trip.** Half-up on each leg turned 0.21 UAH into 1 cent and that cent
   into 0.41 UAH (+0.20 UAH per two transfers between a user's own wallets); both legs sum to zero, so reconciliation
   could not see it, and `assertNoArbitrage` only checked the rate product. `convertMinor` now floors in both services
@@ -451,25 +462,25 @@ npm run test:int    # integration tests: real Nest HTTP stack + Postgres (db `le
 - **Full-project audit (final pass).** Fixed: (1) the default FX table had a
   risk-free cycle (`USD/EUR=0.92` x `EUR/USD=1.087` = 1.00004, a user could loop
   their own wallets and drain the FX accounts): `EUR/USD` is now `1.086` and
-  `StaticRateProvider` refuses any table with a 2- or 3-currency cycle whose
+  `StaticRateProvider` refuses any table with a cycle of any length whose
   product exceeds 1 (exact rational check; tests in `fx-risk.spec.ts`);
   (2) logout did not revoke the refresh token: new `POST /auth/logout` in
   ledger, called by the BFF (tests: `auth-refresh.int-spec.ts`, `session.int-spec.ts`);
   (3) emails were case-sensitive (look-alike accounts): DTOs lower-case and trim,
   migration `LowercaseUserEmails` lower-cases existing rows (reworked in the
-  cloud-review round below: it no longer fails on a case-only duplicate); (4) login skipped bcrypt for unknown
+  review round below: it no longer fails on a case-only duplicate); (4) login skipped bcrypt for unknown
   emails (timing oracle): a dummy hash is always compared; (5) raw-token
   WebSocket login was meant to be off unless `WS_TOKEN_AUTH_ENABLED=true`, but
-  the validated default was still `'true'` (really fixed in the cloud-review round below). Changed existing tests: `rate-limit.spec.ts` (AuthController now has
+  the validated default was still `'true'` (really fixed in the review round below). Changed existing tests: `rate-limit.spec.ts` (AuthController now has
   a `logout` route), `realtime.server.spec.ts` and notifications
   `integration/helpers.ts` (enable raw-token login explicitly, they test that path).
-  Not fixed, accepted: a `placeHold` whose answer is lost and still commits in
-  ledger after the saga already released and wrote FAILED leaves a hold until it
+  Not fixed, accepted: a `placeHold` whose answer is lost and commits in ledger
+  later than the settle window described under "Limitations" leaves a hold until it
   expires (`HOLD_EXPIRES_SECONDS`, no money lost); `deposit`/`withdraw` keep the
   starter's optional `Idempotency-Key`; `npm audit` reports advisories in
   Next 14.2.35 (fix needs a major upgrade) and in transitive Nest 10 deps.
 
-- **Cloud review of the audit fixes (ultrareview, 10 findings, all handled).**
+- **Review of the audit fixes (10 findings, all handled).**
   Each one has a test that was shown red first.
   1. *Raw-token WebSocket login was still on by default* (notifications): the
      validated env default was `'true'`, so an unset variable kept the legacy
@@ -695,8 +706,8 @@ background workers, long after the user's 15-minute token may have expired.
   - mTLS between services;
   - a `jti` replay cache;
   - refresh-token reuse detection.
-- Rate limiting of login/refresh/register is planned in the BFF (Redis
-  throttler).
+- Rate limiting of login, refresh, register and logout is in place (ledger
+  throttler and BFF, both Redis-backed; see "Rate limits").
 
 ## Internal ledger API (used by the transfer saga)
 
@@ -775,11 +786,13 @@ Design choices:
   transaction, so the report is consistent while the ledger keeps taking
   writes: no false alarm from a half-applied command and no locks on the money
   path. A test runs the report repeatedly during parallel deposits.
-- **Bounded memory.** Accounts are replayed in chunks of 200 (keyset on
-  account id), not all at once. Cost is O(events); a 5-minute timeout per
-  statement (not per run) stops a runaway query. One run per instance at a
-  time (409 for a second one); with several replicas runs can overlap, which
-  only costs read load.
+- **Bounded memory.** Accounts are processed in chunks of 200 (keyset on
+  account id) and each stream is folded event by event, in pages of 500 events
+  per account and round trip, so the multi-million-event system shards cannot
+  exhaust memory. Cost is O(events); a 5-minute timeout applies per statement
+  (not per run), and the run holds one `REPEATABLE READ` snapshot for its whole
+  duration, so run it as an admin or off-peak job. Only one run at a time across
+  all instances (a Postgres advisory lock; a second request gets 409).
 - **The report is the answer.** Inconsistent books are `200` with
   `consistent: false` and up to 100 readable mismatches (`truncated` says if
   there were more). A stream the reducer rejects is reported as a mismatch,
@@ -887,9 +900,9 @@ no alert or parking table yet. The relay speaks PLAINTEXT only (ADR 0001 allows 
 inside the compose network); SASL/TLS settings are needed before using another
 broker.
 
-Not done (proposed): cleanup of old published rows, an outbox-lag metric/alert
-(oldest unpublished age), consumers (notifications/payments) and their
-`processed_events` dedupe.
+Not done: an outbox-lag metric/alert (oldest unpublished age). Old published rows
+are cleaned by the retention job below; consumers and their `processed_events`
+dedupe are described under "Notifications service".
 
 ## Retention: idempotency keys and published outbox rows
 
@@ -900,9 +913,8 @@ growing forever. The spec sets no retention period, so these are our choices:
   `IDEMPOTENCY_RETENTION_HOURS` (default 168 = 7 days, **floor 24 h** enforced
   at startup). Trade-off, stated plainly: once a key is purged, a retry with
   the same key executes again (new money movement). The window must outlive any
-  client or saga retry horizon; the payments saga must keep its whole retry budget
-  (timeouts + backoff, ADR 0004) well under 24 h, a constraint to keep when it
-  is built; 7 days is then generous. A request that races with the purge of its
+  client or saga retry horizon; the payments saga keeps its whole retry budget
+  (timeouts + backoff, ADR 0004) well under 24 h; 7 days is then generous. A request that races with the purge of its
   own (expired) key gets **409** and can be retried, never a 500. The floor must also exceed the time after which
   a saga counts as stuck: a stuck saga whose keys were purged would see `HOLD_ALREADY_EXISTS` on a repeated
   place-hold (it then compensates; capture and release stay safe because the hold status decides the outcome).
@@ -926,7 +938,7 @@ growing forever. The spec sets no retention period, so these are our choices:
 ## Rate limits (ledger-service)
 
 Spec §4.3 asks for rate limiting on login and transfer creation. Transfers live in
-payments (rate limit added in step 6f), so this step covers ledger's own endpoints. Reasoning in
+payments (rate limit added with the payments retention work), so this section covers ledger's own endpoints. Reasoning in
 ADR 0006. Counters are in Redis (shared by all instances) through
 `@nestjs/throttler` with a small custom storage (one atomic Lua script).
 
@@ -1009,10 +1021,10 @@ in front, and sustained (minutes-long) load. Duplicate-key races are tested in
 
 Run: `cd apps/ledger-service && npx jest --config test/jest-integration.json --runInBand test/integration/ledger-load`.
 
-## Payments service: transfers API (step 6c)
+## Payments service: transfers API
 
-This section covers creating and reading a transfer (written first; the saga that executes it is described in
-the following sections and is complete).
+This section covers creating and reading a transfer (the saga that executes it is described in
+the following sections).
 
 **API changes (breaking, starter contract)**
 
@@ -1050,23 +1062,17 @@ derived), `state`, `failureReason`, amounts as strings and `steps[]` timings.
 reason; partial index for due open transfers), `transfer_steps`, `outbox`
 (same shape as ledger's).
 
-**Tests.** Unit 120 total in payments-service (money vectors mirroring
-ledger's, request canonicalisation, DTO rules, view). Integration 20
-(`cd apps/payments-service && npm run test:int`, needs `docker compose up -d
-payments-db`): including 50 parallel duplicates, 422 on a changed body, per-owner
-keys, IDOR 404, 401, DB-level CHECKs. No existing test was changed.
+**Tests.** Unit tests cover money vectors mirroring ledger's, request canonicalisation, DTO rules and the view;
+integration tests (`cd apps/payments-service && npm run test:int`, needs `docker compose up -d payments-db`) cover
+50 parallel duplicates, 422 on a changed body, per-owner keys, IDOR 404, 401 and DB-level CHECKs. No existing test
+was changed.
 
-**Known gaps, to close in the saga sub-steps:** `fromWalletId` ownership is
-not checked at creation (payments cannot see wallets): ledger rejects a
-foreign wallet at the hold step through `act.sub`, shown as `FAILED`
-(`source_wallet_unavailable`), with an integration test to follow. A
-self-transfer is not rejected yet (RESOLVED step). Whether an email is
-registered can be inferred from `recipient_unavailable`; the per-user rate
-limit narrows that.
+**Known gaps:** `fromWalletId` ownership is not checked at creation (payments cannot see wallets): ledger rejects a
+foreign wallet at the hold step through `act.sub`, shown as `FAILED` (`source_wallet_unavailable`; proven in the
+end-to-end tests below). A transfer into the same account fails in the `RESOLVED` step before any hold is placed.
+Whether an email is registered can be inferred from `recipient_unavailable`; the per-user rate limit narrows that.
 
-**Not yet:** rate limit on `POST /transfers` (6f), outbox relay to Kafka (6e).
-
-## Payments service: saga execution (step 6d)
+## Payments service: saga execution
 
 A background worker now drives every transfer to a terminal state
 (`COMPLETED` / `FAILED`) by calling ledger's internal API. Pure decisions live
@@ -1108,30 +1114,28 @@ open). The existing test was extended, not changed.
   non-terminal: retries slow to 5 min and `saga_stuck` is logged. Nothing is
   guessed.
 - If a hold request is still running in ledger when compensation asks to
-  release it, release answers `HOLD_NOT_FOUND` and the saga ends `FAILED`; the
-  hold then commits and stays until ledger's expiry job (default 15 min)
-  releases it. Funds are locked, not lost.
+  release it, release answers `HOLD_NOT_FOUND`. After a deadline give-up the
+  saga keeps asking for a bounded window before it ends `FAILED` (see
+  "Limitations"); a hold that commits even later stays until ledger's expiry job
+  (default 15 min) releases it. Funds are locked, not lost.
 - `RISK_MAX_TRANSFER_MINOR=0` means no cap (fail-open default); set it in
   production.
-- (Superseded in step 6h: `traceparent` is stored on the transfer and saga events carry it.)
+- (Superseded by the observability work: `traceparent` is stored on the transfer and saga events carry it.)
 - Foreign `fromWalletId` ends `FAILED` (ledger rejects it through `act.sub`);
-  proven in the cross-service e2e (6g), not with the fake ledger.
+  proven in the cross-service e2e below, not with the fake ledger.
 
-**Tests.** Unit 209 in payments-service (ledger client against a real local HTTP
-server, executor with a scripted ledger: one test per compensation row, FX
-vectors mirroring ledger). Integration 43 (+23): real Postgres, a stateful
-idempotent fake ledger with fault injection (connection dropped before/after
-applying, stalled answer, 500, busy 409): exactly one hold/capture under lost
-answers, capture failing past the attempt budget, crash between effect and
-persist, stale-row race, 20 transfers over three parallel workers, lease
-takeover. Mutation checks: releasing after an unknown capture, or dropping the
-`version` check, turn tests red.
+**Tests.** Unit: ledger client against a real local HTTP server, executor with a scripted ledger (one test per
+compensation row), FX vectors mirroring ledger. Integration: real Postgres and a stateful idempotent fake ledger with
+fault injection (connection dropped before/after applying, stalled answer, 500, busy 409): exactly one hold/capture
+under lost answers, capture failing past the attempt budget, crash between effect and persist, stale-row race, 20
+transfers over three parallel workers, lease takeover. Mutation checks: releasing after an unknown capture, or dropping
+the `version` check, turn tests red.
 
 **Found while testing:** `WORKER_ENABLED=false` was parsed as `true`
 (class-transformer implicit conversion); `UPDATE … RETURNING` through TypeORM
 returns `[rows, count]`.
 
-## Payments service: outbox relay to Kafka (step 6e)
+## Payments service: outbox relay to Kafka
 
 `apps/payments-service/src/outbox/` is the same relay as in ledger (see
 "Outbox relay: ledger events to Kafka" for the full reasoning and ADR 0001,
@@ -1141,7 +1145,7 @@ app is an independent package.
 - **Events**: topic `payments.events.v1`, key = transfer id, types
   `TransferCreated`, `TransferStatusChanged`, `TransferCompleted`,
   `TransferFailed`. They were already written to `outbox` in the same
-  transaction as every saga transition (6c/6d); 6e only sends them. Amounts are
+  transaction as every saga transition; the relay only sends them. Amounts are
   decimal strings; no e-mail or upstream body is on the bus.
 - **Guarantees**: at-least-once, in id order per transfer (outbox rows of one
   transfer are inserted by transactions serialised through the `version`
@@ -1153,21 +1157,17 @@ app is an independent package.
 - **Dependency**: `@confluentinc/kafka-javascript` (install script approved in
   `allowScripts`, as in ledger).
 
-**Tests.** Unit +18 (envelope, worker orchestration, env validation; 227 in
-total). Integration +11 (54 in total): `outbox-relay.int-spec.ts` (real
-Postgres, fake broker: the seven events of a real saga in order with key =
-transfer id and no PII, rollback and resend, order across batches, a lower id
-that commits later, second instance backs off, lock released after failure, the
-saga completes while the relay never runs) and `outbox-kafka.int-spec.ts` (real
-compose Kafka: a real saga reaches a consumer in order with headers, 120
-messages of one key in order and none twice, unreachable broker recovers, the
-module on its timer inside Nest). Mutation check: removing the advisory-lock
-guard turns the "one active relay" test red.
+**Tests.** Unit: envelope, worker orchestration, env validation. Integration: `outbox-relay.int-spec.ts` (real
+Postgres, fake broker: the seven events of a real saga in order with key = transfer id and no PII, rollback and
+resend, order across batches, a lower id that commits later, second instance backs off, lock released after failure,
+the saga completes while the relay never runs) and `outbox-kafka.int-spec.ts` (real compose Kafka: a real saga
+reaches a consumer in order with headers, 120 messages of one key in order and none twice, unreachable broker
+recovers, the module on its timer inside Nest). Mutation check: removing the advisory-lock guard turns the "one
+active relay" test red.
 
-**Not done**: an outbox-lag metric, consumers (retention and the CI job came in
-6f, below).
+**Not done**: an outbox-lag metric.
 
-## Payments service: rate limit, retention, CI (step 6f)
+## Payments service: rate limit, retention, CI
 
 **Rate limit on `POST /transfers`** (spec §4.3, ADR 0006 amendment). Same design
 as ledger's (`@nestjs/throttler`, own Redis storage with one atomic Lua call,
@@ -1177,8 +1177,7 @@ throttler:
 - **20 creates per minute per user** (verified token subject), 429 +
   `Retry-After-user` beyond that. The guard sits on the method, after the
   class-level `JwtAuthGuard`: a bad token is 401 and spends nobody's budget. It
-  also bounds recipient-email probing (the "email enumeration" follow-up from
-  6c).
+  also bounds recipient-email probing (the "email enumeration" gap of the transfers API).
 - A 429 happens before the handler: no `transfers` row, no outbox event
   (tested). A replay with the same `Idempotency-Key` **does** spend budget (the
   guard cannot know it is a replay); a client that gets 429 retries later with
@@ -1209,18 +1208,14 @@ already waited for Redis and Kafka). New CI job `payments-integration`
 `npm run test:int`), the twin of ledger's. `docker compose build
 payments-service` was run locally and succeeds (librdkafka prebuild on alpine).
 
-**Tests.** Unit +16 (policy, guard order, storage fail-open, env rules,
-retention orchestration; 243 in total). Integration +13 (67 in total):
-`rate-limit.int-spec.ts` (21st create is 429 and other users are unaffected, a
-429 leaves zero rows, 40 parallel creates give exactly 20 accepted, replay
-spends budget, bad tokens spend none, polling unlimited, only `rl:payments:`
-keys), `rate-limit-failopen.int-spec.ts` (Redis on a dead port: 25 creates all
-202) and `retention.int-spec.ts` (cutoff, unpublished kept, batches, concurrent
-runs delete each row once, transfers untouched, index exists). Mutation check:
-removing `@UseGuards(ThrottlerGuard)` turns the guard-order unit test and five
-integration tests red.
+**Tests.** Unit: policy, guard order, storage fail-open, env rules, retention orchestration. Integration:
+`rate-limit.int-spec.ts` (21st create is 429 and other users are unaffected, a 429 leaves zero rows, 40 parallel
+creates give exactly 20 accepted, replay spends budget, bad tokens spend none, polling unlimited, only `rl:payments:`
+keys), `rate-limit-failopen.int-spec.ts` (Redis on a dead port: 25 creates all 202) and `retention.int-spec.ts`
+(cutoff, unpublished kept, batches, concurrent runs delete each row once, transfers untouched, index exists). Mutation
+check: removing `@UseGuards(ThrottlerGuard)` turns the guard-order unit test and five integration tests red.
 
-## Payments service: end-to-end tests with the real ledger (step 6g)
+## Payments service: end-to-end tests with the real ledger
 
 `test/integration/e2e-real-ledger.int-spec.ts` runs payments (real HTTP stack,
 saga, worker, own Postgres) against the **real ledger-service**: its compiled
@@ -1268,10 +1263,7 @@ from the event log), except the pure status-visibility test.
 PASSWORD,NAME}`. CI job `payments-integration` got a second Postgres service
 (5433) and an `npm ci` for ledger.
 
-**Numbers.** Payments: unit 244, integration 77 (+10). Ledger unchanged
-(unit 210, integration 174).
-
-## Observability: traces, logs, metrics (step 6h)
+## Observability: traces, logs, metrics
 
 Spec §2/§4.3: one trace id from the HTTP request through the saga and the
 ledger into the Kafka event, JSON logs carrying it, and `/metrics`.
@@ -1279,7 +1271,7 @@ ledger into the Kafka event, JSON logs carrying it, and `/metrics`.
 **Stack and why.** OpenTelemetry SDK (OTLP/HTTP) exporting to Jaeger
 all-in-one (UI `http://localhost:16686`, in-memory storage), `pino` for logs,
 `prom-client` for metrics. It is vendor-neutral, needs one extra container, and
-Jaeger's query API is what the admin dashboard will read later. No OTel
+Jaeger's query API is what the admin dashboard reads. No OTel
 Collector yet (nothing to sample or fan out). The code lives in
 `src/observability/` of ledger-service and payments-service (duplicated, like
 all shared code here).
@@ -1314,8 +1306,7 @@ transfer carry `traceparent` with the same trace id; the log line has the same
 **Known limits.** `/metrics` shares the API port, so it is private only because
 compose binds ports to `127.0.0.1` (do not route it through a public ingress).
 Spans are not sampled and Jaeger loses them on restart. Transfers created
-before the migration start a fresh trace per step. notifications-service is an
-empty stub and is instrumented together with its consumers. No automated test
+before the migration start a fresh trace per step. notifications-service continues the trace in its consumers (see below). No automated test
 asserts a trace across two processes (checked manually above); automated tests
 cover context storage, propagation into outbox headers, redaction and metrics.
 
@@ -1327,10 +1318,7 @@ generation (the `api` peer must be `^1.10`); test-only: `sdk-trace`, `core`,
 (*creates a transfer…*) gained one assertion that `transfers.traceparent` is
 stored; nothing else was altered or weakened.
 
-**Numbers.** Payments: unit 251 (+7), integration 79 (+2). Ledger: unit 217
-(+7), integration 175 (+1).
-
-## Notifications service: consumers, feed, WebSocket (step 7a)
+## Notifications service: consumers, feed, WebSocket
 
 Spec §4.1/§4.2: `notifications-service` is subscribed to domain events, keeps
 the user's activity feed and pushes real-time updates over WebSocket. It owns
@@ -1394,10 +1382,10 @@ received `transfer.status` CREATED…COMPLETED, `activity` created/completed and
 transfer.received`; both feeds had the right rows. Metrics:
 `events_consumed_total{topic,type,outcome}`, `ws_connections`, `ws_push_total`.
 
-**Tests.** Unit 101 (envelope/payload validation, mapping table, retry/DLQ
+**Tests.** Unit (envelope/payload validation, mapping table, retry/DLQ
 policy, trace parenting, WebSocket protocol and limits on a real socket, token
 verification incl. alg-confusion/forgery, controller validation, env). Integration
-19 against real Kafka + Postgres + Redis: stored rows, owner + recipient rows,
+against real Kafka + Postgres + Redis: stored rows, owner + recipient rows,
 same event delivered 9 times -> one effect, live-only events store nothing, poison
 messages -> DLQ while the partition keeps flowing, unknown types ignored, a
 transient DB failure retried without loss, no reprocessing after restart, REST
@@ -1407,7 +1395,7 @@ refused, retention. The retention test caught a real bug: TypeORM returns
 `[rows, count]` for `DELETE … RETURNING`, so the batch loop never ended (fixed).
 
 **Known limits / not done.**
-- (Superseded in step 7c: the browser connects with a single-use BFF ticket, ADR 0011; the raw-token login is
+- (Superseded by the BFF WebSocket ticket: the browser connects with a single-use BFF ticket, ADR 0011; the raw-token login is
   disabled in compose and refused in production.)
 - No throttle on `GET /activity` in notifications itself (the BFF rate-limits it). Pending
   (not yet authenticated) sockets are capped globally and per IP
@@ -1420,21 +1408,17 @@ refused, retention. The retention test caught a real bug: TypeORM returns
   (`22xxx`, `23514`) are permanent (DLQ, `db_rejected`) so they cannot retry
   forever; amounts accept up to 24 integer digits.
 - A duplicate event is not re-pushed; a Redis outage loses cross-instance pushes
-  until clients resume. Split-bill overdue reminders were added in step 9.
-- Swagger: see "API docs (Swagger)" below (added in step 11).
+  until clients resume. Split-bill overdue reminders were added with Split Bill.
+- Swagger: see "API docs (Swagger)" below (added later).
 
 **Dependencies.** `ws` (WebSocket), `@confluentinc/kafka-javascript`, `ioredis`,
 plus the same observability set as the other services. Test-only OTel packages
-as in 6h.
+as in the observability section.
 
-**Numbers.** Notifications: unit 101, integration 19 (from 0). Other services
-unchanged (payments unit 251 / int 79, ledger unit 217 / int 175).
-
-## BFF: session, CSRF, validation, resilient upstreams (step 7b)
+## BFF: session, CSRF, validation, resilient upstreams
 
 `apps/bff` (NestJS, port 3004) is the single entry point for the browser (ADR 0002).
-The reasoning below is the ADR in short; frontend wiring comes later, the starter's
-Next.js route handlers still call ledger directly until then.
+The reasoning below is the ADR in short; the frontend talks to the BFF only (see the Frontend section).
 
 **Session.** Ledger issues the tokens; the BFF turns them into two httpOnly,
 SameSite=Strict cookies (`bff_at` for the whole API, `bff_rt` only for `/auth`) and
@@ -1464,15 +1448,15 @@ upstream body; 4xx keep their status with only `statusCode/error/message/code`.
 
 **Rate limits** (Redis, per user and per IP, fail-open and counted in a metric): login 20/min per IP and
 10/min per account (hashed email), register 10/min, refresh 30/min, transfers 20/min per user, money 30/min,
-feed 120/min. This closes the "no throttle on GET /activity" gap of step 7a.
+feed 120/min. This closes the "no throttle on GET /activity" gap of the notifications service.
 
 **Tracing.** The BFF starts the trace; one Jaeger trace now runs BFF -> payments -> ledger (and
 notifications for the feed). Checked manually through compose with a real transfer: register, deposit,
 transfer 202, replay (`Idempotent-Replayed: true`), status COMPLETED, another user gets 404 for both the
 transfer and the wallet, a POST without `X-Requested-With` is 403.
 
-**Tests.** Unit 71 (cookie parsing/flags, CSRF matrix, token forgery/alg=none/expiry, upstream client
-retry/timeout/breaker rules, error sanitising, rate-limit keys, env). Integration 47 against a real Redis
+**Tests.** Unit (cookie parsing/flags, CSRF matrix, token forgery/alg=none/expiry, upstream client
+retry/timeout/breaker rules, error sanitising, rate-limit keys, env). Integration against a real Redis
 with fake upstreams (login/refresh/logout cookies, wrong credentials, per-account limit,
 key passed through, lost answer retried with the same key, no retry without a key, IDOR attempts,
 partial overview, correlation id handling).
@@ -1483,14 +1467,11 @@ an attacker can keep one account's logins throttled (accepted against password g
 proxy `TRUST_PROXY_HOPS` must be set or all clients share one IP bucket; Swagger is on in compose (loopback
 only), off by default in production; limits are fixed windows and
 fail open if Redis is down; Secure cookies on `http://localhost` need Chrome/Firefox; the WebSocket ticket arrived
-in step 7c.
+with the BFF ticket work.
 
-**Numbers.** BFF: unit 71, integration 47 (before 7c) (from 0). Others unchanged (payments 251/79, ledger 217/175,
-notifications 101/19).
+## BFF: WebSocket ticket, admin routes, Jaeger dashboard data
 
-## BFF: WebSocket ticket, admin routes, Jaeger dashboard data (step 7c)
-
-**WebSocket ticket (closes the deviation of step 7a).** `POST /realtime/ticket` (session + CSRF header, 10/min per
+**WebSocket ticket (closes the earlier notifications deviation).** `POST /realtime/ticket` (session + CSRF header, 10/min per
 user) returns `{ticket, expiresAt, url}`. The ticket is an ES256 JWT signed by the BFF with its **own** key
 (`bff/ticket.key`, generated by `auth-keys-init`, mounted only into the BFF), `iss=bff`, `aud=notifications-ws`,
 30 s lifetime, a random `jti`, and the session expiry; it never contains the access token. The client opens
@@ -1499,7 +1480,7 @@ then consumes the `jti` with Redis `SET NX EX`: a replayed ticket (also against 
 close code 4401, and if Redis is down the connection is refused (fails closed). The socket is closed when the
 user's session would expire; after a refresh the client asks for a new ticket. The old
 `{"type":"auth","token":...}` login is off unless `WS_TOKEN_AUTH_ENABLED=true` (default off; production refuses true);
-it is removed once the frontend uses tickets.
+the frontend uses tickets only.
 
 **Admin routes** (session -> admin role -> 30/min per admin; 401 / 403 otherwise): `GET /admin/wallets/:id/events`
 and `GET /admin/reconciliation` forward to ledger with the caller's token (ledger checks the role again; money
@@ -1507,10 +1488,10 @@ values stay strings). `GET /admin/traces?service&lookback&limit` returns trace s
 services, error flag; no tags, urls or logs) and `GET /admin/saga-timings` returns count / errors / avg / p50 /
 p95 / max per saga step, computed from payments' `saga.<STATE>` spans. Query values come from allow-lists and
 bounded integers, so nothing user-controlled reaches Jaeger; a Jaeger failure is 502/503/504 without its body.
-The dashboard page itself is frontend work (next step). To get an admin locally, update `users.role` in
+The dashboard page itself is described in the Frontend section. To get an admin locally, update `users.role` in
 ledger-db and log in again (there is deliberately no API for it).
 
-**Bug found in my own step 7b and fixed here.** The rate-limit guard read its policy only from the handler, so
+**Bug found in the BFF session work and fixed here.** The rate-limit guard read its policy only from the handler, so
 the class-level limit on `GET /activity` was silently not applied. It now reads handler then class; a unit test
 and an integration test (121st request is 429) cover it.
 
@@ -1536,10 +1517,7 @@ production refuses `WS_TOKEN_AUTH_ENABLED=true`, a cleartext `ws://` public URL 
 a missing Redis; a 4xx from Jaeger is 502, not an empty list. An admin can still fire up to 30 saga-timing requests
 a minute (7 Jaeger queries each): accepted, admin-only and against an in-memory store.
 
-**Tests / numbers.** BFF: unit 102, integration 75. Notifications: unit 124, integration 22. Others unchanged
-(payments 251/79, ledger 217/175).
-
-## Frontend: BFF session, live WebSocket, transfer form, feed, admin (step 8)
+## Frontend: BFF session, live WebSocket, transfer form, feed, admin
 
 **Server/Client boundary.** *Server Components* render the page shells and the first data: the wallet list, the
 first feed page (streamed in `<Suspense>`), the admin sections (reconciliation, traces, saga timings, each in its own
@@ -1586,7 +1564,7 @@ payments; `.env.example` has `BFF_INTERNAL_URL`, `BFF_PUBLIC_URL`, `WS_PUBLIC_UR
 `LEDGER_SERVICE_URL`, `PAYMENTS_SERVICE_URL`, `NEXT_PUBLIC_WS_URL`. `scripts/check.sh` and CI now run the frontend unit
 tests (vitest; before, the frontend had none). No existing test was changed.
 
-**Tests.** 56 vitest tests (jsdom, fake socket/fetch/timers): money conversion (incl. values beyond 2^53), backoff
+**Tests.** vitest (jsdom, fake socket/fetch/timers): money conversion (incl. values beyond 2^53), backoff
 bounds, safe redirects, idempotency-key lifecycle, message whitelist, balance `streamVersion` ordering, feed dedupe,
 the BFF client (CSRF header, one refresh for parallel 401s, no refresh loop), the reconnect state machine (new ticket per
 reconnect, 4401/4400/4429 paths, offline/online, heartbeat, stale socket after stop), and component tests (double click
@@ -1602,11 +1580,11 @@ sees the reconciliation card, traces and the wallet event log. Findings from thi
 (fixed, see Hardening); with Jaeger stopped the two Jaeger-backed admin sections show the BFF's "temporarily unavailable"
 box while the rest of the page still works (and the BFF breaker needs its cool-down after Jaeger returns); a 429 on the
 ticket endpoint during repeated reconnects led to the 15 s minimum wait. Not covered: Safari (Secure cookies on http),
-a Playwright suite in CI. (Split Bill UI: see step 10.)
+a Playwright suite in CI. (Split Bill UI: see its own section.)
 
-## Split Bill: backend (step 9)
+## Split Bill: backend
 
-Spec §4.2. Reasoning: ADR 0013 (a bill is bookkeeping over ordinary transfers). The UI came in step 10.
+Spec §4.2. Reasoning: ADR 0013 (a bill is bookkeeping over ordinary transfers). The UI is described in its own section.
 
 **API (payments, behind the BFF with the same paths; session cookie + `X-Requested-With: bff`).**
 
@@ -1660,9 +1638,6 @@ interval, stop at MAX, skip paid and in-flight shares, three workers at once nev
 tests (DLQ for bad payloads), consumer integration with Kafka (feed rows, dedupe). BFF integration: auth/CSRF,
 validation before any call, key pass-through and retry with the same key, sanitized errors, rate limit.
 
-**Numbers.** Payments: unit 266, integration 102. Notifications: unit 132, integration 23. BFF: unit 102, integration
-88. Ledger and frontend unchanged.
-
 **Review (once, on the finished diff).** Money-safety: no double-charge or PAID-without-transfer path, no deadlock in the
 lock order (transfer, bill, share); one defect fixed: a retry of a create after `dueAt` had passed was refused (422)
 instead of replayed, so the "dueAt must be in the future" check now runs only when no bill exists for the key (test:
@@ -1673,9 +1648,9 @@ per user, 20 participants each) and opens a ledger account in the bill currency 
 no correlation id.
 
 **Not done / follow-ups.** Cancelling or expiring a bill; paying a share in another
-currency; e-mail delivery of reminders. (Bill pages: step 10; Swagger: step 11.)
+currency; e-mail delivery of reminders. (Bill pages and Swagger are described in their own sections.)
 
-## Split Bill: UI (step 10)
+## Split Bill: UI
 
 Pages `/split` (my bills, role filter, cursor paging), `/split/new` and `/split/[id]` (ADR 0014). Creating a bill and
 paying a share use the same client-side `Idempotency-Key` lifecycle as the transfer form: the key is kept after an
@@ -1684,10 +1659,10 @@ participant sees their own share) and offers payment for the participant's own u
 currency; progress comes from the shared `useTransferProgress` hook (WebSocket + polling fallback) and the bill is
 refetched when the transfer ends and after a reconnect. The activity feed knows `split.requested|paid|settled|overdue`
 (items without a transfer id, with a link to the bill). No breaking API changes; existing tests only got `billId: null`
-in their activity fixtures. Frontend tests: 70 (14 new). Not done: cancel/expire, cross-currency, e-mail delivery.
+in their activity fixtures. Not done: cancel/expire, cross-currency, e-mail delivery.
 Later exercised in headless Chrome against the compose stack (17 checks, manual, not in CI).
 
-## API docs (Swagger, step 11)
+## API docs (Swagger)
 
 Every REST service serves OpenAPI at `/docs` (JSON at `/docs-json`) when `SWAGGER_ENABLED=true`:
 ledger `:3001`, payments `:3002`, notifications `:3003`, BFF `:3004`. The default is `false` when
@@ -1704,7 +1679,7 @@ Not verified: the live `/docs` page of a running container (the tests build the 
 
 ## Limitations, gaps and what we would do with more time
 
-Collected from the per-step notes above, in rough order of importance. Nothing here is hidden behind a passing
+Collected from the sections above, in rough order of importance. Nothing here is hidden behind a passing
 test: each item is either untested or deliberately accepted.
 
 **Money and saga**

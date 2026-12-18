@@ -197,7 +197,7 @@ describe('split bills: paying shares (real Postgres + fake ledger)', () => {
     await expectInvariant();
   });
 
-  // Review finding (ultrareview): pay() held the share lock and then waited for
+  // Review finding: pay() held the share lock and then waited for
   // the transfer row that the saga's COMPLETED transaction had already updated,
   // while that transaction waited for the share lock: a lock cycle (40P01).
   it('paying while the saga completes the same transfer never deadlocks', async () => {

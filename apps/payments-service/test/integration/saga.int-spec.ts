@@ -386,7 +386,7 @@ describe('transfer saga (real Postgres + fake ledger)', () => {
       expect(ledger.effects).toEqual({ hold: 1, capture: 1, release: 0 });
     });
 
-    it('hold answers lost until the deadline → hold released, FAILED deadline_exceeded', async () => {
+    it('hold answers lost until the attempt budget is spent → hold released, FAILED retries_exhausted', async () => {
       ledger.inject('hold', 'drop_after', 50);
       const id = await create();
       for (let i = 0; i < 3; i++) {
@@ -405,7 +405,7 @@ describe('transfer saga (real Postgres + fake ledger)', () => {
       await drain();
       expect(await status(id)).toMatchObject({
         status: 'failed',
-        failureReason: 'deadline_exceeded',
+        failureReason: 'retries_exhausted',
       });
       expect(ledger.holds.get(id)?.status).toBe('released');
       expect(ledger.effects).toEqual({ hold: 1, capture: 0, release: 1 });

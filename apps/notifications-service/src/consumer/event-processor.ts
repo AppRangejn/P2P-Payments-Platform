@@ -35,15 +35,19 @@ export function metricType(type: string): string {
 }
 
 /**
- * Postgres rejected the DATA itself (class 22 data exception, 23514 check
- * violation): retrying can never succeed, unlike connection/serialization errors.
+ * Postgres rejected the DATA itself: class 22 (data exception) or class 23
+ * (integrity violation: not-null, foreign key, check). Retrying can never
+ * succeed, unlike connection/serialization errors. 23505 (unique violation)
+ * is NOT permanent: every insert here uses ON CONFLICT, so one can only come
+ * from a concurrent duplicate that the next attempt resolves as "duplicate".
  */
 export function isDataRejection(err: unknown): boolean {
   const code =
     (err as { driverError?: { code?: unknown }; code?: unknown })?.driverError
       ?.code ?? (err as { code?: unknown })?.code;
   return (
-    typeof code === 'string' && (code.startsWith('22') || code === '23514')
+    typeof code === 'string' &&
+    (code.startsWith('22') || (code.startsWith('23') && code !== '23505'))
   );
 }
 

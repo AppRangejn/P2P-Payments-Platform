@@ -97,6 +97,12 @@ describe('decideResolve (nothing exists yet: FAILED is safe)', () => {
       { kind: 'advance', to: 'FAILED', reason: 'deadline_exceeded' },
     );
   });
+
+  it('an exhausted attempt budget before the deadline is reported as retries_exhausted', () => {
+    expect(
+      decideResolve(timeoutFailure, ctx({ attempts: 4, maxAttempts: 5 })),
+    ).toEqual({ kind: 'advance', to: 'FAILED', reason: 'retries_exhausted' });
+  });
 });
 
 describe('decideHold', () => {
@@ -135,14 +141,14 @@ describe('decideHold', () => {
       kind: 'retry',
       countAttempt: true,
     });
-    for (const c of [
-      ctx({ deadlineAt: earlier }),
-      ctx({ attempts: 4, maxAttempts: 5 }),
-    ]) {
+    for (const [c, reason] of [
+      [ctx({ deadlineAt: earlier }), 'deadline_exceeded'],
+      [ctx({ attempts: 4, maxAttempts: 5 }), 'retries_exhausted'],
+    ] as const) {
       expect(decideHold(networkFailure, c)).toEqual({
         kind: 'advance',
         to: 'COMPENSATING',
-        reason: 'deadline_exceeded',
+        reason,
       });
     }
   });
@@ -232,6 +238,31 @@ describe('decideRelease (compensation)', () => {
     expect(
       decideRelease(rejected('HOLD_NOT_FOUND', 404), compensating),
     ).toMatchObject({ to: 'FAILED', reason: 'recipient_unavailable' });
+  });
+
+  it('place-hold answer never seen after the attempt budget → compensate as retries_exhausted', () => {
+    expect(
+      decideHold(timeoutFailure, ctx({ attempts: 4, maxAttempts: 5 })),
+    ).toEqual({
+      kind: 'advance',
+      to: 'COMPENSATING',
+      reason: 'retries_exhausted',
+    });
+  });
+
+  it('retries_exhausted + HOLD_NOT_FOUND also waits for a slow place-hold to settle', () => {
+    const lastHoldAttemptAt = new Date('2026-12-16T12:00:00Z');
+    const within = {
+      ...compensating,
+      compensationReason: 'retries_exhausted' as const,
+      lastHoldAttemptAt,
+      holdSettleMs: 30_000,
+      now: new Date(lastHoldAttemptAt.getTime() + 1_000),
+    };
+    expect(decideRelease(rejected('HOLD_NOT_FOUND', 404), within)).toEqual({
+      kind: 'retry',
+      countAttempt: false,
+    });
   });
 
   it('deadline_exceeded + HOLD_NOT_FOUND waits for a slow place-hold to settle', () => {

@@ -24,7 +24,7 @@ import {
   Transition,
   TransferRepository,
 } from './transfer-repository';
-import { isTerminal } from './transfer-state';
+import { isGiveUpReason, isTerminal } from './transfer-state';
 import { sagaStepDuration, transfersFinished } from '../observability/metrics';
 import { withSpan } from '../observability/trace-context';
 
@@ -344,10 +344,9 @@ export class SagaExecutor {
     const started = new Date();
     const reason = t.failure_reason ?? 'internal_error';
     // Only a give-up on an unseen place-hold answer can race a late commit.
-    const lastHoldAttemptAt =
-      reason === 'deadline_exceeded'
-        ? await this.repo.lastStepFinishedAt(t.id, 'place_hold')
-        : null;
+    const lastHoldAttemptAt = isGiveUpReason(reason)
+      ? await this.repo.lastStepFinishedAt(t.id, 'place_hold')
+      : null;
     const outcome = await this.ledger.releaseHold(
       t.id,
       reason === 'deadline_exceeded' ? 'saga_timeout' : 'saga_compensation',

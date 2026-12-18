@@ -167,6 +167,14 @@ services:
       MEMORY_MAX_TRACES: '5000'
     ports:
       - '127.0.0.1:16686:16686'
+    # Admin port 14269 answers 200 once the collector and query API are up
+    # (busybox wget ships in the image).
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q --spider http://localhost:14269/ || exit 1']
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
     restart: unless-stopped
 
   # ------------------------------------------------------------------ services

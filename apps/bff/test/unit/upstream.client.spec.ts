@@ -215,3 +215,25 @@ describe('UpstreamClient', () => {
     ).toBeUndefined();
   });
 });
+
+describe('UpstreamClient: body size cap', () => {
+  it('stops reading a chunked answer without content-length once it is over 1 MiB', async () => {
+    let pulled = 0;
+    const chunk = new Uint8Array(256 * 1024).fill(97); // "a"
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled++;
+        if (pulled > 40) controller.close();
+        else controller.enqueue(chunk);
+      },
+    });
+    const f = jest
+      .fn()
+      .mockResolvedValue(new Response(stream, { status: 200 }));
+    const { client } = make(f);
+    const out = await client.request({ method: 'GET', path: '/big' });
+    expect(out.body).toBeUndefined();
+    // 1 MiB = 4 chunks; a few more may already be queued, but never all 40.
+    expect(pulled).toBeLessThan(10);
+  });
+});

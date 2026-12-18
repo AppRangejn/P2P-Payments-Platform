@@ -15,7 +15,7 @@ import { DomainError, DomainErrorCode, INVARIANT_VIOLATIONS } from './domain';
  * leaking internals to the client.
  *
  * INSUFFICIENT_FUNDS stays 400 to keep the starter's contract
- * ("Недостатньо коштів" was a 400).
+ * (the starter's "insufficient funds" error was a 400).
  */
 const STATUS: Partial<Record<DomainErrorCode, number>> = {
   INVALID_AMOUNT: HttpStatus.BAD_REQUEST,

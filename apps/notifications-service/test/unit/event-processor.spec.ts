@@ -39,12 +39,18 @@ describe('metricType', () => {
 });
 
 describe('isDataRejection', () => {
-  it.each([['22008'], ['22003'], ['23514']])('%s is permanent', (code) => {
-    expect(isDataRejection({ driverError: { code } })).toBe(true);
-  });
-  it.each([['40001'], ['57P01'], ['08006']])('%s is transient', (code) => {
-    expect(isDataRejection({ driverError: { code } })).toBe(false);
-  });
+  it.each([['22008'], ['22003'], ['23514'], ['23502'], ['23503']])(
+    '%s is permanent',
+    (code) => {
+      expect(isDataRejection({ driverError: { code } })).toBe(true);
+    },
+  );
+  it.each([['40001'], ['57P01'], ['08006'], ['23505']])(
+    '%s is transient',
+    (code) => {
+      expect(isDataRejection({ driverError: { code } })).toBe(false);
+    },
+  );
   it('a generic error is transient', () => {
     expect(isDataRejection(new Error('boom'))).toBe(false);
   });

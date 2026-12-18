@@ -207,14 +207,34 @@ export class UpstreamClient {
   }
 }
 
-/** Bounded JSON read; anything that is not JSON becomes `undefined`. */
+/**
+ * Bounded JSON read; anything that is not JSON or is over the cap becomes
+ * `undefined`. The cap holds for chunked answers without a content-length too:
+ * the stream is cancelled as soon as it is exceeded.
+ */
 async function readJson(res: Response): Promise<unknown> {
   const declared = Number(res.headers.get('content-length') ?? 0);
-  if (declared > MAX_BODY_BYTES) return undefined;
-  const text = await res.text();
-  if (text.length === 0 || text.length > MAX_BODY_BYTES) return undefined;
+  if (declared > MAX_BODY_BYTES) {
+    await res.body?.cancel().catch(() => undefined);
+    return undefined;
+  }
+  if (!res.body) return undefined;
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  if (size === 0) return undefined;
   try {
-    return JSON.parse(text);
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } catch {
     return undefined;
   }

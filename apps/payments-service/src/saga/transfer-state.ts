@@ -50,11 +50,21 @@ export const FAILURE_REASONS = [
   'fx_mismatch',
   'hold_expired',
   'deadline_exceeded',
+  'retries_exhausted',
   'ledger_rejected',
   'internal_error',
 ] as const;
 
 export type FailureReason = (typeof FAILURE_REASONS)[number];
+
+/**
+ * Reasons that mean "we stopped waiting for a place-hold answer we never saw":
+ * the request may still commit in ledger later, so compensation keeps asking
+ * for the hold until the settle window has passed.
+ */
+export function isGiveUpReason(reason: FailureReason | undefined | null) {
+  return reason === 'deadline_exceeded' || reason === 'retries_exhausted';
+}
 
 const ALLOWED: Record<TransferState, readonly TransferState[]> = {
   CREATED: ['RISK_CHECKED', 'FAILED'],

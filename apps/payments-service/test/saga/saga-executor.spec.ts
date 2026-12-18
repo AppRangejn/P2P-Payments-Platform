@@ -266,13 +266,13 @@ describe('SagaExecutor: before any money moves', () => {
     });
   });
 
-  it('resolve keeps failing past the attempt budget → FAILED deadline_exceeded', async () => {
+  it('resolve keeps failing past the attempt budget → FAILED retries_exhausted', async () => {
     const { executor, applied, script } = setup({ SAGA_MAX_ATTEMPTS: '3' });
     script.resolve = transient('server_error');
     await executor.runStep(transfer({ state: 'RISK_CHECKED', attempts: 2 }));
     expect(applied[0].transition).toMatchObject({
       to: 'FAILED',
-      reason: 'deadline_exceeded',
+      reason: 'retries_exhausted',
     });
   });
 

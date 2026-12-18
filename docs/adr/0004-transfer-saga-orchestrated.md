@@ -117,7 +117,7 @@ Key rules:
   ownership check is a saga outcome, not a synchronous validation. Proven
   against the real ledger (ADR 0007).
 - **Amended 2026-12-18: late place-hold.** When the saga gives up on a
-  `place_hold` whose answer it never saw (`deadline_exceeded`), the request may
+  `place_hold` whose answer it never saw (`deadline_exceeded` or `retries_exhausted`), the request may
   still commit in ledger after the compensating release already answered
   `HOLD_NOT_FOUND`, leaving a hold with no owning saga until the expiry job
   closes it. Release therefore keeps asking (not counted as an attempt) until
@@ -127,6 +127,14 @@ Key rules:
 - Circuit breaker on the ledger client. When it is open the step is not
   attempted: the saga moves to `RETRY_PENDING` with a `next_attempt_at`, so the
   request is neither lost nor blocking.
+- **Amended 2026-12-18: two give-up reasons.** A step used to record
+  `deadline_exceeded` also when it simply ran out of attempts
+  (`SAGA_MAX_ATTEMPTS`) a few seconds after the transfer was created, which
+  hid whether ledger was slow or unreachable. The attempt budget now ends with
+  `retries_exhausted`; the deadline keeps `deadline_exceeded`. Both are handled
+  identically (FAILED before the hold, release with the late-commit window when
+  a place-hold answer was never seen). Migration `RetriesExhaustedReason`
+  widens the `ck_transfers_reason` check; stored rows are not rewritten.
 
 ### API and idempotency
 

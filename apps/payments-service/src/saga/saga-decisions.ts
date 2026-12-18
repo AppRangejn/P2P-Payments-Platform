@@ -1,5 +1,5 @@
 import { LedgerOutcome } from '../ledger-client/ledger-outcome';
-import { FailureReason, TransferState } from './transfer-state';
+import { FailureReason, TransferState, isGiveUpReason } from './transfer-state';
 
 /**
  * Pure decisions of the saga: "given this state and this answer from ledger,
@@ -48,15 +48,23 @@ const retry = (outcome: LedgerOutcome): Decision => ({
   ),
 });
 
-function giveUp(ctx: StepContext, outcome: LedgerOutcome): boolean {
+/**
+ * Why a step stops retrying, or undefined to keep retrying. The two reasons
+ * are kept apart because they mean different things to an operator: the
+ * deadline passed (slow ledger) versus the attempt budget ran out (ledger
+ * unreachable for a few seconds, e.g. a restart).
+ */
+function giveUp(
+  ctx: StepContext,
+  outcome: LedgerOutcome,
+): FailureReason | undefined {
+  const pastDeadline = ctx.now.getTime() >= ctx.deadlineAt.getTime();
   // A request that was never sent cannot exhaust the budget.
   if (outcome.kind === 'transient' && outcome.reason === 'breaker_open') {
-    return ctx.now.getTime() >= ctx.deadlineAt.getTime();
+    return pastDeadline ? 'deadline_exceeded' : undefined;
   }
-  return (
-    ctx.now.getTime() >= ctx.deadlineAt.getTime() ||
-    ctx.attempts + 1 >= ctx.maxAttempts
-  );
+  if (pastDeadline) return 'deadline_exceeded';
+  return ctx.attempts + 1 >= ctx.maxAttempts ? 'retries_exhausted' : undefined;
 }
 
 /** Step: resolve the recipient account. Nothing exists yet, FAILED is safe. */
@@ -70,8 +78,9 @@ export function decideResolve(
     // account enumeration).
     return { kind: 'advance', to: 'FAILED', reason: 'recipient_unavailable' };
   }
-  if (giveUp(ctx, outcome)) {
-    return { kind: 'advance', to: 'FAILED', reason: 'deadline_exceeded' };
+  const resolveGiveUp = giveUp(ctx, outcome);
+  if (resolveGiveUp) {
+    return { kind: 'advance', to: 'FAILED', reason: resolveGiveUp };
   }
   return retry(outcome);
 }
@@ -103,13 +112,10 @@ export function decideHold(outcome: LedgerOutcome, ctx: StepContext): Decision {
       reason: HOLD_REJECTIONS[outcome.code] ?? 'ledger_rejected',
     };
   }
-  if (giveUp(ctx, outcome)) {
+  const holdGiveUp = giveUp(ctx, outcome);
+  if (holdGiveUp) {
     // The hold may have been placed even though we never saw the answer.
-    return {
-      kind: 'advance',
-      to: 'COMPENSATING',
-      reason: 'deadline_exceeded',
-    };
+    return { kind: 'advance', to: 'COMPENSATING', reason: holdGiveUp };
   }
   return retry(outcome);
 }
@@ -178,7 +184,7 @@ export function decideRelease(
     if (outcome.code === 'HOLD_NOT_FOUND') {
       const lastAttempt = ctx.lastHoldAttemptAt;
       if (
-        reason === 'deadline_exceeded' &&
+        isGiveUpReason(reason) &&
         lastAttempt &&
         ctx.now.getTime() < lastAttempt.getTime() + (ctx.holdSettleMs ?? 0)
       ) {

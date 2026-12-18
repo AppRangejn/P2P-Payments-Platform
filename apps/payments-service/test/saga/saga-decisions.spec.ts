@@ -235,14 +235,16 @@ describe('decideRelease (compensation)', () => {
   });
 
   it('deadline_exceeded + HOLD_NOT_FOUND waits for a slow place-hold to settle', () => {
+    const lastHoldAttemptAt = new Date('2026-12-16T12:00:00Z');
     const base = {
       ...compensating,
       compensationReason: 'deadline_exceeded' as const,
+      lastHoldAttemptAt,
       holdSettleMs: 30_000,
     };
     const within = {
       ...base,
-      now: new Date(base.deadlineAt.getTime() + 1_000),
+      now: new Date(lastHoldAttemptAt.getTime() + 1_000),
     };
     expect(decideRelease(rejected('HOLD_NOT_FOUND', 404), within)).toEqual({
       kind: 'retry',
@@ -250,11 +252,21 @@ describe('decideRelease (compensation)', () => {
     });
     const after = {
       ...base,
-      now: new Date(base.deadlineAt.getTime() + 30_000),
+      now: new Date(lastHoldAttemptAt.getTime() + 30_000),
     };
     expect(decideRelease(rejected('HOLD_NOT_FOUND', 404), after)).toMatchObject(
-      { to: 'FAILED', reason: 'deadline_exceeded' },
+      {
+        to: 'FAILED',
+        reason: 'deadline_exceeded',
+      },
     );
+    // No place-hold request was ever sent: nothing can commit late.
+    expect(
+      decideRelease(rejected('HOLD_NOT_FOUND', 404), {
+        ...within,
+        lastHoldAttemptAt: null,
+      }),
+    ).toMatchObject({ to: 'FAILED' });
   });
 
   it('keeps retrying; transient failures never abandon the hold', () => {

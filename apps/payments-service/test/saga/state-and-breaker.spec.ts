@@ -128,7 +128,7 @@ describe('CircuitBreaker', () => {
     const { breaker, advance } = make();
     breaker.failure();
     breaker.failure();
-    expect(breaker.acquire()).toEqual({ allowed: true });
+    expect(breaker.acquire()).toMatchObject({ allowed: true });
     breaker.failure();
     expect(breaker.state).toBe('open');
     advance(4000);
@@ -150,7 +150,7 @@ describe('CircuitBreaker', () => {
     for (let i = 0; i < 3; i++) breaker.failure();
     advance(10_000);
     expect(breaker.state).toBe('half-open');
-    expect(breaker.acquire()).toEqual({ allowed: true });
+    expect(breaker.acquire()).toMatchObject({ allowed: true });
     expect(breaker.acquire().allowed).toBe(false);
   });
 
@@ -162,9 +162,43 @@ describe('CircuitBreaker', () => {
     breaker.failure();
     expect(breaker.state).toBe('open');
     advance(10_000);
-    expect(breaker.acquire()).toEqual({ allowed: true });
+    expect(breaker.acquire()).toMatchObject({ allowed: true });
     breaker.success();
     expect(breaker.state).toBe('closed');
-    expect(breaker.acquire()).toEqual({ allowed: true });
+    expect(breaker.acquire()).toMatchObject({ allowed: true });
+  });
+
+  it('a stale success (sent before the circuit opened) cannot close it', () => {
+    const { breaker, advance } = make();
+    const slow = breaker.acquire();
+    if (!slow.allowed) throw new Error('closed circuit must allow');
+    for (let i = 0; i < 3; i++) breaker.failure();
+    expect(breaker.state).toBe('open');
+    breaker.success(slow.epoch);
+    expect(breaker.state).toBe('open');
+    advance(10_000);
+    expect(breaker.state).toBe('half-open');
+  });
+
+  it('a stale failure does not stretch the open period', () => {
+    const { breaker, advance } = make();
+    const slow = breaker.acquire();
+    if (!slow.allowed) throw new Error('closed circuit must allow');
+    for (let i = 0; i < 3; i++) breaker.failure();
+    advance(9_000);
+    breaker.failure(slow.epoch);
+    advance(1_000);
+    expect(breaker.state).toBe('half-open');
+  });
+
+  it('a success while closed does not invalidate other in-flight requests', () => {
+    const { breaker } = make();
+    const a = breaker.acquire();
+    const b = breaker.acquire();
+    if (!a.allowed || !b.allowed) throw new Error('closed circuit must allow');
+    breaker.success(a.epoch);
+    expect(b.epoch).toBe(a.epoch);
+    for (let i = 0; i < 3; i++) breaker.failure(b.epoch);
+    expect(breaker.state).toBe('open');
   });
 });

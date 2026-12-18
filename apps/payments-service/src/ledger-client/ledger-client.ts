@@ -132,8 +132,8 @@ export class LedgerClient {
     // From here on the breaker MUST hear about the result (a half-open probe
     // is otherwise stuck "in flight" forever), hence the single exit below.
     const outcome = await this.send(path, body, ctx, idempotencyKey);
-    if (isTransportFailure(outcome)) this.breaker.failure();
-    else this.breaker.success();
+    if (isTransportFailure(outcome)) this.breaker.failure(gate.epoch);
+    else this.breaker.success(gate.epoch);
     return outcome;
   }
 

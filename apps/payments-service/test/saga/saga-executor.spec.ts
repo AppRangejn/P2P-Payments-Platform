@@ -55,6 +55,7 @@ function setup(env: Record<string, unknown> = {}) {
   const config = { getOrThrow: (k: string) => values[k] } as ConfigService;
   const applied: Applied[] = [];
   const repo = {
+    lastStepFinishedAt: jest.fn(async (): Promise<Date | null> => null),
     apply: jest.fn(
       async (
         cur: SagaTransfer,
@@ -81,7 +82,7 @@ function setup(env: Record<string, unknown> = {}) {
     releaseHold: ledgerOp('release'),
   };
   const executor = new SagaExecutor(config, repo as never, ledger as never);
-  return { executor, applied, calls, script };
+  return { executor, applied, calls, script, repo };
 }
 
 const ID = '11111111-1111-4111-8111-111111111111';
@@ -578,12 +579,7 @@ describe('SagaExecutor: COMPENSATING', () => {
   it('hold never existed (HOLD_NOT_FOUND) → FAILED, nothing to undo', async () => {
     const { executor, applied, script } = setup();
     script.release = rejected('HOLD_NOT_FOUND');
-    await executor.runStep(
-      comp({
-        failure_reason: 'deadline_exceeded',
-        deadline_at: new Date(Date.now() - 3_600_000),
-      }),
-    );
+    await executor.runStep(comp({ failure_reason: 'deadline_exceeded' }));
     expect(applied[0].transition).toMatchObject({
       to: 'FAILED',
       reason: 'deadline_exceeded',
@@ -591,14 +587,10 @@ describe('SagaExecutor: COMPENSATING', () => {
   });
 
   it('HOLD_NOT_FOUND right after a deadline give-up keeps COMPENSATING (slow place-hold may still commit)', async () => {
-    const { executor, applied, script } = setup();
+    const { executor, applied, script, repo } = setup();
     script.release = rejected('HOLD_NOT_FOUND');
-    await executor.runStep(
-      comp({
-        failure_reason: 'deadline_exceeded',
-        deadline_at: new Date(Date.now() - 1),
-      }),
-    );
+    repo.lastStepFinishedAt.mockResolvedValue(new Date());
+    await executor.runStep(comp({ failure_reason: 'deadline_exceeded' }));
     expect(applied[0].transition).toMatchObject({ to: 'COMPENSATING' });
   });
 

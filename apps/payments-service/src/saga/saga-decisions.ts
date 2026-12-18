@@ -32,10 +32,12 @@ export interface StepContext {
   /** Reason recorded when compensation began; used when it ends. */
   compensationReason?: FailureReason;
   /**
-   * How long after the deadline a timed-out place-hold may still commit in
-   * ledger (slow server-side request). Release answers HOLD_NOT_FOUND are not
-   * conclusive until then.
+   * When the last place-hold attempt gave up on its answer (null/undefined =
+   * none was ever sent). A request we stopped waiting for may still commit in
+   * ledger for up to its statement + lock timeouts afterwards.
    */
+  lastHoldAttemptAt?: Date | null;
+  /** Window after `lastHoldAttemptAt` in which such a late commit can land. */
   holdSettleMs?: number;
 }
 
@@ -172,10 +174,14 @@ export function decideRelease(
     // we compensate because the place-hold answer was never seen, a slow
     // request may still commit AFTER this release and strand the funds in an
     // ownerless hold until it expires. Keep asking (not counted as an
-    // attempt) until that window has passed.
+    // attempt) until that window (anchored on the last place-hold attempt) has passed.
     if (outcome.code === 'HOLD_NOT_FOUND') {
-      const settleUntil = ctx.deadlineAt.getTime() + (ctx.holdSettleMs ?? 0);
-      if (reason === 'deadline_exceeded' && ctx.now.getTime() < settleUntil) {
+      const lastAttempt = ctx.lastHoldAttemptAt;
+      if (
+        reason === 'deadline_exceeded' &&
+        lastAttempt &&
+        ctx.now.getTime() < lastAttempt.getTime() + (ctx.holdSettleMs ?? 0)
+      ) {
         return { kind: 'retry', countAttempt: false };
       }
       return { kind: 'advance', to: 'FAILED', reason };

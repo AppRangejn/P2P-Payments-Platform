@@ -3,9 +3,8 @@ import { DataSource, EntityManager } from 'typeorm';
 import {
   AccountState,
   DomainError,
-  LedgerEvent,
+  applyEvent,
   parseMinor,
-  replay,
   upcast,
 } from './domain';
 
@@ -55,6 +54,16 @@ export interface ReconciliationReport {
 }
 
 const ACCOUNTS_PER_CHUNK = 200;
+/**
+ * Events read per round trip and account. The first page of a whole chunk is
+ * fetched in one query (small accounts: one query per 200 accounts); an account
+ * with more events (the sharded system accounts hold millions) continues with
+ * its own keyset pages. Memory is therefore bounded by
+ * ACCOUNTS_PER_CHUNK x EVENTS_PER_PAGE rows, never by a stream's length.
+ */
+const EVENTS_PER_PAGE = 500;
+/** Postgres advisory lock key: one reconciliation per DATABASE, not per process. */
+const ADVISORY_LOCK = 'ledger-reconciliation';
 const MAX_REPORTED = 100;
 
 /**
@@ -73,11 +82,13 @@ const MAX_REPORTED = 100;
  * false alarms from a half-applied command, and no locks on the hot path).
  * Memory is bounded: accounts are replayed in chunks, not all at once. The
  * full rebuild is O(events); run it on admin demand or from a scheduler, not
- * per user request. One run per instance at a time.
+ * per user request. One run at a time across all instances (advisory lock).
  */
 @Injectable()
 export class ReconciliationService {
   private running = false;
+  /** Overridable in tests to exercise paging with a handful of events. */
+  protected eventsPerPage = EVENTS_PER_PAGE;
 
   constructor(private readonly dataSource: DataSource) {}
 
@@ -92,6 +103,15 @@ export class ReconciliationService {
         // A full rebuild of a large ledger legitimately takes longer than a
         // request; the cap only protects against a runaway query.
         await m.query(`SELECT set_config('statement_timeout', '300000', true)`);
+        // The in-process flag cannot see a second ledger instance; the
+        // transaction-scoped advisory lock can (released on commit/rollback).
+        const [{ locked }]: Array<{ locked: boolean }> = await m.query(
+          `SELECT pg_try_advisory_xact_lock(hashtext($1)) AS "locked"`,
+          [ADVISORY_LOCK],
+        );
+        if (!locked) {
+          throw new ConflictException('A reconciliation is already running');
+        }
         return this.build(m, period);
       });
     } finally {
@@ -209,19 +229,6 @@ export class ReconciliationService {
       after = balances[balances.length - 1].account_id;
       const ids = balances.map((b) => b.account_id);
 
-      const rows: Array<{
-        stream_id: string;
-        type: string;
-        schema_version: number;
-        payload: unknown;
-        global_position: string;
-      }> = await m.query(
-        `SELECT "stream_id", "type", "schema_version", "payload",
-                "global_position"::text AS "global_position"
-         FROM "events" WHERE "stream_id" = ANY($1::uuid[])
-         ORDER BY "stream_id", "stream_version"`,
-        [ids],
-      );
       const holdRows: Array<{
         account_id: string;
         hold_id: string;
@@ -239,26 +246,21 @@ export class ReconciliationService {
       );
       const postingSum = new Map(sums.map((s) => [s.account_id, s.total]));
 
-      const streams = new Map<
-        string,
-        { events: LedgerEvent[]; last: string; error?: string }
-      >();
-      for (const row of rows) {
-        const stream = streams.get(row.stream_id) ?? { events: [], last: '0' };
-        try {
-          stream.events.push(
-            upcast({
-              type: row.type,
-              schemaVersion: row.schema_version,
-              payload: row.payload,
-            }),
-          );
-        } catch (err) {
-          stream.error = describe(err);
+      // Fold events into per-account state incrementally; no stream is ever
+      // held in memory as an array (a system shard has millions of events).
+      const streams = new Map<string, StreamFold>();
+      let firstPage = await this.fetchEvents(m, ids, 0n, true);
+      for (const row of firstPage) fold(streams, row);
+      eventsReplayed += firstPage.length;
+      firstPage = [];
+      for (const [id, stream] of streams) {
+        let pageSize = stream.count;
+        while (pageSize === this.eventsPerPage) {
+          const page = await this.fetchEvents(m, [id], stream.version, false);
+          for (const row of page) fold(streams, row);
+          eventsReplayed += page.length;
+          pageSize = page.length;
         }
-        stream.last = row.global_position;
-        streams.set(row.stream_id, stream);
-        eventsReplayed++;
       }
 
       for (const b of balances) {
@@ -270,17 +272,14 @@ export class ReconciliationService {
           );
           continue;
         }
-        let state: AccountState | undefined;
-        try {
-          if (stream.error) throw new Error(stream.error);
-          state = replay(stream.events);
-        } catch (err) {
+        if (stream.error) {
           // A stream the reducer rejects is itself a finding, not a 500.
           report(
-            `${b.account_id}: stream cannot be replayed (${describe(err)})`,
+            `${b.account_id}: stream cannot be replayed (${stream.error})`,
           );
           continue;
         }
+        const state = stream.state;
         if (!state) continue;
         const differs = (
           what: string,
@@ -326,6 +325,84 @@ export class ReconciliationService {
       mismatches,
       truncated,
     };
+  }
+
+  /**
+   * One page (EVENTS_PER_PAGE) of events per account, oldest first, strictly
+   * after `afterVersion`. `perAccount` pages each id of a list independently
+   * (first page of a chunk); otherwise `ids` is a single account.
+   */
+  private async fetchEvents(
+    m: EntityManager,
+    ids: string[],
+    afterVersion: bigint,
+    perAccount: boolean,
+  ): Promise<EventRow[]> {
+    const columns = `e."stream_id", e."stream_version"::text AS "stream_version",
+                     e."type", e."schema_version", e."payload",
+                     e."global_position"::text AS "global_position"`;
+    if (!perAccount) {
+      return m.query(
+        `SELECT ${columns} FROM "events" e
+         WHERE e."stream_id" = $1 AND e."stream_version" > $2
+         ORDER BY e."stream_version" LIMIT ${this.eventsPerPage}`,
+        [ids[0], afterVersion.toString()],
+      );
+    }
+    return m.query(
+      `SELECT ${columns} FROM "events" e
+       WHERE e."stream_id" = ANY($1::uuid[])
+         AND e."stream_version" <= ${this.eventsPerPage}
+       ORDER BY e."stream_id", e."stream_version"`,
+      [ids],
+    );
+  }
+}
+
+/** Running replay of one account stream. */
+interface StreamFold {
+  state: AccountState | undefined;
+  /** global_position of the last event folded. */
+  last: string;
+  /** stream_version of the last event folded (keyset cursor). */
+  version: bigint;
+  /** Events folded in the CURRENT page (page-full => there may be more). */
+  count: number;
+  error?: string;
+}
+
+interface EventRow {
+  stream_id: string;
+  stream_version: string;
+  type: string;
+  schema_version: number;
+  payload: unknown;
+  global_position: string;
+}
+
+function fold(streams: Map<string, StreamFold>, row: EventRow): void {
+  let stream = streams.get(row.stream_id);
+  if (!stream) {
+    stream = { state: undefined, last: '0', version: 0n, count: 0 };
+    streams.set(row.stream_id, stream);
+  }
+  stream.count++;
+  stream.last = row.global_position;
+  stream.version = BigInt(row.stream_version);
+  // After the first error the rest of the stream cannot be trusted; keep
+  // counting/paging but stop applying.
+  if (stream.error) return;
+  try {
+    stream.state = applyEvent(
+      stream.state,
+      upcast({
+        type: row.type,
+        schemaVersion: row.schema_version,
+        payload: row.payload,
+      }),
+    );
+  } catch (err) {
+    stream.error = describe(err);
   }
 }
 

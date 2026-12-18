@@ -205,8 +205,8 @@ cd apps/<service> && npm run test:int  # integration tests against real Postgres
 
 | App | Unit | Integration |
 |---|---|---|
-| ledger-service | 231 | 186 |
-| payments-service | 277 | 106 (includes e2e against the real ledger) |
+| ledger-service | 231 | 188 |
+| payments-service | 283 | 106 (includes e2e against the real ledger) |
 | notifications-service | 141 | 26 |
 | bff | 108 | 94 |
 | frontend (vitest) | 77 | — |
@@ -1714,15 +1714,28 @@ test: each item is either untested or deliberately accepted.
   are missing.
 - If a hold request is still running in ledger when compensation asks to release it, release answers
   `HOLD_NOT_FOUND`. After a deadline give-up the saga now keeps asking (not counted as an attempt) until
-  `deadline + WORKER_LEASE_SECONDS` has passed, so a slow place-hold that commits late is still released. Past
-  that window a still-later commit would stay locked until ledger's expiry job (default 15 minutes): locked, not lost.
+  `WORKER_LEASE_SECONDS` have passed since the LAST place-hold attempt finished (anchored on its `transfer_steps`
+  audit row, so retries do not move it; no wait if no request was ever sent), so a slow place-hold that commits late
+  is still released. Past that window a still-later commit would stay locked until ledger's expiry job (default 15
+  minutes): locked, not lost. Trade-off: a hold that never existed delays `FAILED` by up to that window.
 - The FX arbitrage check (`assertNoArbitrage`) now covers cycles of any length (exact bigint rationals); only
   USD/EUR/UAH are supported today, so longer cycles cannot occur until more currencies are added.
 - The daily transfer limit is not implemented; the single-transfer cap defaults to off (`RISK_MAX_TRANSFER_MINOR=0`)
   and must be set in production. FX is a static rate table, not a rate service (the optional fx-service is not built).
 - Ledger connects to Postgres as the database owner (a superuser in compose), which could disable the
   append-only triggers. A least-privilege role without `UPDATE`/`DELETE` on `events`/`postings` is planned, not done.
-- Reconciliation runs on demand (`GET /admin/v1/reconciliation`); there is no schedule and no alert.
+- Reconciliation runs on demand (`GET /admin/v1/reconciliation`); there is no schedule and no alert. It replays
+  streams in pages (500 events per account and round trip, so the multi-million-event system shards cannot
+  exhaust memory) and one run at a time across instances (Postgres advisory lock, 409 otherwise). A stream
+  without a projection row cannot exist (`events.stream_id` is a foreign key to `account_balances`).
+- The payments circuit breaker ignores results of requests sent before it last changed state (epoch), so a slow
+  old request can neither close it without a probe nor extend the open period.
+- `npm audit --omit=dev` reports high/critical advisories in every app (e.g. `next` 14, `@nestjs/platform-express`,
+  `@nestjs/swagger`, `@nestjs/config` via `body-parser`/`multer`/`lodash`/`js-yaml`, `tar` via bcrypt's installer).
+  None of the affected code paths is reachable as used (no uploads, no `_.template` on input), but fixing them
+  needs major upgrades (`next` 16, `@nestjs/*` 12) per app and is not done.
+- A capture rejected with `ACCOUNT_BLOCKED` is always shown as `recipient_unavailable`, even if the sender is the
+  blocked one (funds are released correctly, only the reason text is imprecise).
 - Deposit and withdraw are self-service mock bank rails by design (spec §9).
 
 **Security hardening (accepted, from the final review)**

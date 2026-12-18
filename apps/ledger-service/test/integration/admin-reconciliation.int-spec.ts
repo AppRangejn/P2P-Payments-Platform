@@ -251,6 +251,46 @@ describe('Admin reconciliation (integration)', () => {
       expect((await report(query)).status).toBe(400);
     });
 
+    it('pages long streams: tiny page size gives the same clean result and event count', async () => {
+      await activity();
+      const service = t.app.get(ReconciliationService, { strict: false });
+      const normal = await service.run();
+      const internals = service as unknown as { eventsPerPage: number };
+      const original = internals.eventsPerPage;
+      internals.eventsPerPage = 2;
+      try {
+        const paged = await service.run();
+        expect(paged.consistent).toBe(true);
+        expect(paged.rebuild.eventsReplayed).toBe(
+          normal.rebuild.eventsReplayed,
+        );
+        expect(paged.rebuild.accountsChecked).toBe(
+          normal.rebuild.accountsChecked,
+        );
+      } finally {
+        internals.eventsPerPage = original;
+      }
+    });
+
+    it('allows one run at a time across instances (409 while the advisory lock is held)', async () => {
+      const service = t.app.get(ReconciliationService, { strict: false });
+      // Another "instance": a separate connection holding the same lock.
+      const other = ds.createQueryRunner();
+      await other.connect();
+      try {
+        await other.query(
+          `SELECT pg_advisory_lock(hashtext('ledger-reconciliation'))`,
+        );
+        await expect(service.run()).rejects.toMatchObject({ status: 409 });
+      } finally {
+        await other.query(
+          `SELECT pg_advisory_unlock(hashtext('ledger-reconciliation'))`,
+        );
+        await other.release();
+      }
+      await expect(service.run()).resolves.toMatchObject({ consistent: true });
+    });
+
     it('allows one run at a time per instance (409 for the second)', async () => {
       const service = t.app.get(ReconciliationService, { strict: false });
       const first = service.run();

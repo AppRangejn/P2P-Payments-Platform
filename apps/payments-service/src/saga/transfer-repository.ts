@@ -116,6 +116,24 @@ export class TransferRepository {
     return returnedRows<SagaTransfer>(result);
   }
 
+  /**
+   * When the latest audit row of `step` was finished (null = never ran). Stable
+   * across retries of later steps, so it can anchor a time window.
+   */
+  async lastStepFinishedAt(
+    transferId: string,
+    step: string,
+  ): Promise<Date | null> {
+    const rows = returnedRows<{ finished_at: Date }>(
+      await this.dataSource.query(
+        `SELECT max(finished_at) AS finished_at
+           FROM transfer_steps WHERE transfer_id = $1 AND step = $2`,
+        [transferId, step],
+      ),
+    );
+    return rows[0]?.finished_at ?? null;
+  }
+
   /** Gives the lease back after a crash-free early exit (not required for safety). */
   async release(id: string, version: number): Promise<void> {
     await this.dataSource.query(

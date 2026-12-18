@@ -343,6 +343,11 @@ export class SagaExecutor {
   private async release(t: SagaTransfer) {
     const started = new Date();
     const reason = t.failure_reason ?? 'internal_error';
+    // Only a give-up on an unseen place-hold answer can race a late commit.
+    const lastHoldAttemptAt =
+      reason === 'deadline_exceeded'
+        ? await this.repo.lastStepFinishedAt(t.id, 'place_hold')
+        : null;
     const outcome = await this.ledger.releaseHold(
       t.id,
       reason === 'deadline_exceeded' ? 'saga_timeout' : 'saga_compensation',
@@ -357,6 +362,7 @@ export class SagaExecutor {
       decideRelease(outcome, {
         ...this.stepContext(t, started),
         compensationReason: reason,
+        lastHoldAttemptAt,
         holdSettleMs: this.settings.leaseSeconds * 1000,
       }),
     );

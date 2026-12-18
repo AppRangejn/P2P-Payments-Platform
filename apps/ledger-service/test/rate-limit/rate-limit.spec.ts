@@ -78,7 +78,7 @@ describe('rate-limit coverage', () => {
     expect([...declared].sort()).toEqual(['email', 'ip']);
   });
 
-  // Review finding: every BFF logout shares one socket address,
+  // Regression: every BFF logout shares one socket address,
   // so a tight per-address limit silently stopped revocation under load.
   it('logout is limited per token; the address limit is only a high flood backstop', () => {
     const declared = Reflect.getMetadata(
@@ -90,7 +90,7 @@ describe('rate-limit coverage', () => {
     expect(RATE_LIMITS.logout.token).toEqual({ limit: 10, ttl: 60_000 });
   });
 
-  // Audit finding: all BFF calls share one socket address, so a tight
+  // Regression: all BFF calls share one socket address, so a tight
   // per-address limit on register/login/refresh let one client lock every
   // other user out. The per-client limit lives in the BFF; here the address
   // limit is only a flood backstop and the real limits are per email/token.

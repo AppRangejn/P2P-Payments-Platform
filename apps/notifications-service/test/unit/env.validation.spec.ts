@@ -23,7 +23,7 @@ describe('validateEnv', () => {
     });
   });
 
-  // Review finding: the default used to be 'true', so a
+  // Regression: the default used to be 'true', so a
   // deployment that left the variable unset still accepted raw access tokens.
   it('raw-token WebSocket login is off unless explicitly enabled', () => {
     expect(validateEnv(base).WS_TOKEN_AUTH_ENABLED).toBe('false');

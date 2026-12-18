@@ -41,7 +41,7 @@ function make(
 }
 
 describe('UpstreamClient: empty 2xx answers', () => {
-  // Review finding: ledger's logout answers 204 without a body,
+  // Regression: ledger's logout answers 204 without a body,
   // which was reported as "applied but unusable" (502 + bad_body metric).
   const post = { method: 'POST', path: '/auth/logout', body: {} } as const;
 

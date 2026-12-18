@@ -115,7 +115,7 @@ describe('Wallet API contract (integration)', () => {
     expect(rows.every((r) => r.correlation === correlationId)).toBe(true);
   });
 
-  // Reviewer rule: the header is diagnostic, so a non-UUID value is replaced
+  // Rule: the header is diagnostic, so a non-UUID value is replaced
   // by a generated UUID (never stored, never a 400 that blocks the payment).
   it.each(['flow-42', '<script>', 'a'.repeat(500), ''])(
     'replaces a non-UUID correlation id %p with a generated UUID',

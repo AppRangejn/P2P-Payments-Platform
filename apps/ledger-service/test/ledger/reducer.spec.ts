@@ -183,7 +183,7 @@ describe('balance projection from the event stream', () => {
   });
 
   /**
-   * Review finding: a hold captured twice through a stale hold read would pay
+   * Regression: a hold captured twice through a stale hold read would pay
    * the receiver twice. The open holds now live in the stream state, so the
    * second capture is refused when deciding AND when applying/replaying.
    */
@@ -210,7 +210,7 @@ describe('balance projection from the event stream', () => {
   });
 
   /**
-   * Review finding: two debits decided from the same pre-state each pass the
+   * Regression: two debits decided from the same pre-state each pass the
    * funds check. Applying them one after another must reject the second, so
    * an entry touching one account twice cannot overdraw it.
    */

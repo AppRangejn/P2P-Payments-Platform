@@ -267,9 +267,9 @@ describe('SplitBillDetail', () => {
     expect(request).toHaveBeenLastCalledWith(`/split-bills/${BILL}`);
   });
 
-  // Review finding: the initiator was handed participants'
+  // Regression: the initiator was handed participants'
   // transfer ids; GET /transfers/:id is 404 for them (not the owner), so the
-  // row sat on "Створено" and the browser polled a 404 forever.
+  // row sat on "Created" and the browser polled a 404 forever.
   it("the initiator never follows a participant's transfer (no polling of a foreign id)", async () => {
     vi.useFakeTimers();
     try {

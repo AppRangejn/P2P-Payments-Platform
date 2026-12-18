@@ -175,7 +175,7 @@ describe('BFF session (integration)', () => {
     expect(setCookies(down)).toHaveLength(2);
   });
 
-  // Review findings: a successful logout (ledger answers 204
+  // Regression: a successful logout (ledger answers 204
   // without a body) was counted as outcome="bad_body", and a failed revocation
   // was swallowed without any signal.
   it('a successful logout is no failed upstream call and counts as revoked', async () => {

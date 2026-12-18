@@ -656,7 +656,7 @@ path as deposits/withdrawals.
   - It does check that the credited amount equals the held amount converted
     at the stated rate, with **one rounding rule: exact rational arithmetic
     in `bigint`, then DOWN (floor) to the target's minor unit, in the
-    system's favour** (`convertMinor`; was half up, see "Final audit" below). A mismatch → 422 `FX_AMOUNT_MISMATCH`.
+    system's favour** (`convertMinor`; was half up, see [docs/CHANGELOG.md](docs/CHANGELOG.md)). A mismatch → 422 `FX_AMOUNT_MISMATCH`.
   - Without that check, a unit or rate bug in payments would mint money in
     the target currency that no zero-sum check can see (the `fx` account
     would just go negative).
